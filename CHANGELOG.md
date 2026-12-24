@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-24
+
 ### Changed
 - Replaced dot-particle demarcation with **pure-white 3D wireframe overlay lines** (`ta:border_line`, `ta:border_line_flat`, `ta:border_line_vertical`) using custom material `ta_border_line_overlay` (`DisableDepthTest`, `DisableDepthWrite`, `DisableCulling`, `depthFunc: "Always"`) and a solid 4×4 white texture (`textures/particle/ta_line_white.png`), visible to **all players** in the dimension via `dimension.spawnParticle`.
 - Replaced temporary 10-second per-player highlight with **persistent menu toggles** (global `Area Lines: ON/OFF` in the main menu and per-area `Enable/Disable White Lines` in Area Details), keeping zero idle intervals when disabled.
@@ -30,5 +32,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Target initial stable release for Minecraft: Bedrock Edition 26.70 (BDS 1.26.70.3).
 
-[Unreleased]: https://github.com/Bruno0103/bedrock-tickingarea-atlas/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Bruno0103/bedrock-tickingarea-atlas/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Bruno0103/bedrock-tickingarea-atlas/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Bruno0103/bedrock-tickingarea-atlas/releases/tag/v1.0.0

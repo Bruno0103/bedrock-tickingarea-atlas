@@ -4,7 +4,7 @@
     "name": "pack.name",
     "description": "pack.description",
     "uuid": "0b5f6ebc-0f1b-4f58-a66c-80d99ae896c3",
-    "version": [1, 0, 0],
+    "version": [1, 1, 0],
     "min_engine_version": [1, 26, 70]
   },
   "modules": [
@@ -12,13 +12,13 @@
       "description": "Client assets (item textures, border marker particle, localization)",
       "type": "resources",
       "uuid": "667f5501-bc8a-4e5f-9d04-01f2fbfdb906",
-      "version": [1, 0, 0]
+      "version": [1, 1, 0]
     }
   ],
   "dependencies": [
     {
       "uuid": "44974c93-8b33-4a91-9b23-248d2f73becb",
-      "version": [1, 0, 0]
+      "version": [1, 1, 0]
     }
   ],
   "metadata": {

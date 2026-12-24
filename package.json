@@ -1,6 +1,6 @@
 {
   "name": "bedrock-tickingarea-atlas",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Lightweight, modular, Pub/Sub-driven /tickingarea manager with interactive map and pre-confirmation demarcation for Minecraft: Bedrock Edition 26.70 (BDS 1.26.70.3), optimized for low-RAM servers (Galaxy A03s 4 GB RAM).",
   "type": "module",
   "private": true,
