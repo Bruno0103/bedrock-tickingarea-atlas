@@ -1,0 +1,39 @@
+{
+  "name": "bedrock-tickingarea-atlas",
+  "version": "1.0.0",
+  "description": "Lightweight, modular, Pub/Sub-driven /tickingarea manager with interactive map and pre-confirmation demarcation for Minecraft: Bedrock Edition 26.70 (BDS 1.26.70.3), optimized for low-RAM servers (Galaxy A03s 4 GB RAM).",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "author": "Bruno0103",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Bruno0103/bedrock-tickingarea-atlas.git"
+  },
+  "homepage": "https://github.com/Bruno0103/bedrock-tickingarea-atlas#readme",
+  "bugs": {
+    "url": "https://github.com/Bruno0103/bedrock-tickingarea-atlas/issues"
+  },
+  "keywords": [
+    "minecraft",
+    "bedrock",
+    "addon",
+    "tickingarea",
+    "bds",
+    "minecraft-bedrock",
+    "script-api"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node --test 'tests/**/*.test.mjs'",
+    "test:unit": "node --test 'tests/unit/**/*.test.mjs'",
+    "test:e2e": "node --test 'tests/e2e/**/*.test.mjs'",
+    "validate": "node scripts/validate_addon.mjs",
+    "validate:strict": "node scripts/validate_addon.mjs --strict",
+    "assets": "python3 scripts/generate_assets.py",
+    "build": "node scripts/build_mcaddon.mjs",
+    "build:strict": "node scripts/build_mcaddon.mjs --strict"
+  }
+}

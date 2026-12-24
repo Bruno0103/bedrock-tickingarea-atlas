@@ -1,0 +1,5 @@
+pack.name=TickingArea Atlas (RP)
+pack.description=Lightweight visual assets (item icon and border marker particle) for TickingArea Atlas on 26.70.
+item.ta:control_atlas.name=TickingArea Control Atlas
+item.ta:control_atlas=TickingArea Control Atlas
+ta.command.atlas.description=Opens the TickingArea Atlas menu.

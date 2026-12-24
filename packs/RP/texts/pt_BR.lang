@@ -1,0 +1,5 @@
+pack.name=TickingArea Atlas (RP)
+pack.description=Recursos visuais leves (ícone do item e partícula de borda) para o TickingArea Atlas na 26.70.
+item.ta:control_atlas.name=Atlas de Controle TickingArea
+item.ta:control_atlas=Atlas de Controle TickingArea
+ta.command.atlas.description=Abre o menu do TickingArea Atlas.
