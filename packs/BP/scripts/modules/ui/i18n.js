@@ -35,6 +35,8 @@ const PT_BR = Object.freeze({
   "menu.btn.create": "Criar Nova Área",
   "menu.btn.map": "Ver Mapa Interativo",
   "menu.btn.my_areas": "Minhas Áreas ({count})",
+  "menu.btn.lines_on": "Linhas das Áreas: §aON §r({count})",
+  "menu.btn.lines_off": "Linhas das Áreas: §cOFF",
   "menu.btn.admin": "Painel Admin",
   "menu.btn.language": "Idioma: {lang}",
 
@@ -53,12 +55,28 @@ const PT_BR = Object.freeze({
 
   // Preview confirm
   "preview.title": "Prévia: {name}",
-  "preview.info": "§7Forma: §f{shape} §8| §7Preset: §e{preset} §8| §7Chunks: §b{chunks} §8(~{ram} MB)\n§7Dimensão: §f{dim} §8| §7X: {minX}..{maxX} Z: {minZ}..{maxZ}\n§aPartículas ativas demarcando o perímetro antes da confirmação.",
+  "preview.info": "§7Forma: §f{shape} §8| §7Preset: §e{preset} §8| §7Chunks: §b{chunks} §8(~{ram} MB)\n§7Dimensão: §f{dim} §8| §7X: {minX}..{maxX} Z: {minZ}..{maxZ}\n§7Deslocamento: §fΔX={offX} ΔZ={offZ} ch\n§fLinhas brancas ativas (visíveis a todos) antes de confirmar.",
   "preview.overlap_warn": "\n§eAviso: sobrepõe parcialmente área(s) existente(s).",
   "preview.btn.confirm": "Confirmar e Criar",
+  "preview.btn.hide_menu": "Desativar Menu e Ver Demarcação",
+  "preview.btn.shift": "Deslocar Seleção (ΔX={offX}, ΔZ={offZ})",
   "preview.btn.adjust": "Ajustar Área",
   "preview.btn.cancel": "Cancelar Prévia",
   "preview.cancelled": "§7Prévia cancelada.",
+  "preview.menu_hidden": "§fMenu desativado! Caminhe para ver as linhas brancas sobre tudo. Use o Atlas ou §b/ta:atlas§f para deslocar, ajustar ou confirmar.",
+
+  // Preview shift sub-menu
+  "shift.title": "Deslocar Seleção",
+  "shift.body": "§7Área: §f{name} §8| §7Passo: §e{step} chunk(s)\n§7Deslocamento: §fΔX={offX} §8| §fΔZ={offZ}\n§7Chunks: §bX {minCx}..{maxCx}, Z {minCz}..{maxCz}\n§7Blocos: §fX {minX}..{maxX}, Z {minZ}..{maxZ}",
+  "shift.btn.north": "▲ Norte (-Z {step} ch)",
+  "shift.btn.south": "▼ Sul (+Z {step} ch)",
+  "shift.btn.east": "▶ Leste (+X {step} ch)",
+  "shift.btn.west": "◀ Oeste (-X {step} ch)",
+  "shift.btn.step": "Passo: {step} chunk(s)",
+  "shift.btn.recenter": "◎ Mover para Mim",
+  "shift.btn.reset": "↺ Zerar Deslocamento",
+  "shift.btn.hide_menu": "Ver Demarcação (Fechar Menu)",
+  "shift.btn.back": "Voltar à Prévia",
 
   // Map screen
   "map.title": "Mapa Interativo",
@@ -74,15 +92,17 @@ const PT_BR = Object.freeze({
   "my_areas.empty": "§7Você ainda não possui áreas ativas.",
   "my_areas.item": "§a{name}\n§7{dim} • {chunks} chunks • {preset}",
   "area_detail.title": "Área: {name}",
-  "area_detail.body": "§7ID: §f{cmdName}\n§7Dono: §f{owner}\n§7Dimensão: §f{dim}\n§7Forma: §f{shape} §8| §7Preset: §e{preset}\n§7Chunks: §b{chunks} §8(~{ram} MB)\n§7Blocos: §fX {minX}..{maxX}, Z {minZ}..{maxZ}\n§7Preload: §f{preload}",
-  "area_detail.btn.highlight": "Destacar Bordas",
+  "area_detail.body": "§7ID: §f{cmdName}\n§7Dono: §f{owner}\n§7Dimensão: §f{dim}\n§7Forma: §f{shape} §8| §7Preset: §e{preset}\n§7Chunks: §b{chunks} §8(~{ram} MB)\n§7Blocos: §fX {minX}..{maxX}, Z {minZ}..{maxZ}\n§7Preload: §f{preload}\n§7Linhas Brancas: §f{lines}",
+  "area_detail.btn.highlight": "Ativar Linhas Brancas (OFF)",
+  "area_detail.btn.highlight_on": "Desativar Linhas Brancas (ON)",
   "area_detail.btn.map": "Ver no Mapa",
   "area_detail.btn.rename": "Renomear / Preset",
   "area_detail.btn.remove": "Remover Área",
   "area_detail.rename.title": "Renomear Área",
   "area_detail.remove.title": "Confirmar Remoção",
   "area_detail.remove.body": "Deseja remover permanentemente a área §e{name}§r ({chunks} chunks)?",
-  "area_detail.highlighted": "§aDestacando bordas de '{name}' por 10s.",
+  "area_detail.highlighted": "§fLinhas brancas §aATIVADAS§f para '{name}' (visíveis para todos).",
+  "area_detail.highlight_off": "§fLinhas brancas §cDESATIVADAS§f para '{name}'.",
   "area_detail.renamed": "§aÁrea atualizada para '{name}'.",
   "area_detail.removed": "§aÁrea '{name}' removida.",
 
@@ -92,6 +112,9 @@ const PT_BR = Object.freeze({
   "msg.error_prefix": "§cErro: {detail}",
   "msg.starter_received": "§bVocê recebeu o §fAtlas de Controle TickingArea§b! Use para abrir o menu.",
   "msg.lang_updated": "§aIdioma atualizado para Português (BR).",
+  "msg.lines_all_on": "§fLinhas brancas §aATIVADAS§f para {count} área(s) (visíveis para todos).",
+  "msg.lines_all_off": "§fLinhas brancas §cDESATIVADAS§f para todas as áreas.",
+  "msg.lines_empty": "§7Nenhuma área ativa para exibir linhas brancas.",
 
   // Errors
   "err.INVALID_PLAYER": "Jogador inválido ou desconectado.",
@@ -201,6 +224,8 @@ const EN_US = Object.freeze({
   "menu.btn.create": "Create New Area",
   "menu.btn.map": "View Interactive Map",
   "menu.btn.my_areas": "My Areas ({count})",
+  "menu.btn.lines_on": "Area Lines: §aON §r({count})",
+  "menu.btn.lines_off": "Area Lines: §cOFF",
   "menu.btn.admin": "Admin Panel",
   "menu.btn.language": "Language: {lang}",
 
@@ -219,12 +244,28 @@ const EN_US = Object.freeze({
 
   // Preview confirm
   "preview.title": "Preview: {name}",
-  "preview.info": "§7Shape: §f{shape} §8| §7Preset: §e{preset} §8| §7Chunks: §b{chunks} §8(~{ram} MB)\n§7Dimension: §f{dim} §8| §7X: {minX}..{maxX} Z: {minZ}..{maxZ}\n§aActive particles marking the perimeter before confirmation.",
+  "preview.info": "§7Shape: §f{shape} §8| §7Preset: §e{preset} §8| §7Chunks: §b{chunks} §8(~{ram} MB)\n§7Dimension: §f{dim} §8| §7X: {minX}..{maxX} Z: {minZ}..{maxZ}\n§7Offset: §fΔX={offX} ΔZ={offZ} ch\n§fWhite overlay lines active (visible to all) before confirming.",
   "preview.overlap_warn": "\n§eWarning: partially overlaps existing area(s).",
   "preview.btn.confirm": "Confirm & Create",
+  "preview.btn.hide_menu": "Hide Menu & Inspect Lines",
+  "preview.btn.shift": "Shift Selection (ΔX={offX}, ΔZ={offZ})",
   "preview.btn.adjust": "Adjust Area",
   "preview.btn.cancel": "Cancel Preview",
   "preview.cancelled": "§7Preview cancelled.",
+  "preview.menu_hidden": "§fMenu hidden! Walk around to inspect the white overlay lines. Use the Atlas or §b/ta:atlas§f to shift, adjust, or confirm.",
+
+  // Preview shift sub-menu
+  "shift.title": "Shift Selection",
+  "shift.body": "§7Area: §f{name} §8| §7Step: §e{step} chunk(s)\n§7Offset: §fΔX={offX} §8| §fΔZ={offZ}\n§7Chunks: §bX {minCx}..{maxCx}, Z {minCz}..{maxCz}\n§7Blocks: §fX {minX}..{maxX}, Z {minZ}..{maxZ}",
+  "shift.btn.north": "▲ North (-Z {step} ch)",
+  "shift.btn.south": "▼ South (+Z {step} ch)",
+  "shift.btn.east": "▶ East (+X {step} ch)",
+  "shift.btn.west": "◀ West (-X {step} ch)",
+  "shift.btn.step": "Step: {step} chunk(s)",
+  "shift.btn.recenter": "◎ Move to Me",
+  "shift.btn.reset": "↺ Reset Offset",
+  "shift.btn.hide_menu": "Inspect Lines (Hide Menu)",
+  "shift.btn.back": "Back to Preview",
 
   // Map screen
   "map.title": "Interactive Map",
@@ -240,15 +281,17 @@ const EN_US = Object.freeze({
   "my_areas.empty": "§7You have no active areas yet.",
   "my_areas.item": "§a{name}\n§7{dim} • {chunks} chunks • {preset}",
   "area_detail.title": "Area: {name}",
-  "area_detail.body": "§7ID: §f{cmdName}\n§7Owner: §f{owner}\n§7Dimension: §f{dim}\n§7Shape: §f{shape} §8| §7Preset: §e{preset}\n§7Chunks: §b{chunks} §8(~{ram} MB)\n§7Blocks: §fX {minX}..{maxX}, Z {minZ}..{maxZ}\n§7Preload: §f{preload}",
-  "area_detail.btn.highlight": "Highlight Bounds",
+  "area_detail.body": "§7ID: §f{cmdName}\n§7Owner: §f{owner}\n§7Dimension: §f{dim}\n§7Shape: §f{shape} §8| §7Preset: §e{preset}\n§7Chunks: §b{chunks} §8(~{ram} MB)\n§7Blocks: §fX {minX}..{maxX}, Z {minZ}..{maxZ}\n§7Preload: §f{preload}\n§7White Lines: §f{lines}",
+  "area_detail.btn.highlight": "Enable White Lines (OFF)",
+  "area_detail.btn.highlight_on": "Disable White Lines (ON)",
   "area_detail.btn.map": "View on Map",
   "area_detail.btn.rename": "Rename / Preset",
   "area_detail.btn.remove": "Remove Area",
   "area_detail.rename.title": "Rename Area",
   "area_detail.remove.title": "Confirm Removal",
   "area_detail.remove.body": "Permanently remove area §e{name}§r ({chunks} chunks)?",
-  "area_detail.highlighted": "§aHighlighting bounds for '{name}' for 10s.",
+  "area_detail.highlighted": "§fWhite lines §aENABLED§f for '{name}' (visible to all).",
+  "area_detail.highlight_off": "§fWhite lines §cDISABLED§f for '{name}'.",
   "area_detail.renamed": "§aArea updated to '{name}'.",
   "area_detail.removed": "§aArea '{name}' removed.",
 
@@ -258,6 +301,9 @@ const EN_US = Object.freeze({
   "msg.error_prefix": "§cError: {detail}",
   "msg.starter_received": "§bYou received the §fTickingArea Control Atlas§b! Use it to open the menu.",
   "msg.lang_updated": "§aLanguage updated to English (US).",
+  "msg.lines_all_on": "§fWhite lines §aENABLED§f for {count} area(s) (visible to all).",
+  "msg.lines_all_off": "§fWhite lines §cDISABLED§f for all areas.",
+  "msg.lines_empty": "§7No active areas to display white lines.",
 
   // Errors
   "err.INVALID_PLAYER": "Invalid or disconnected player.",

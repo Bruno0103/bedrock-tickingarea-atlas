@@ -108,7 +108,7 @@ test("T3-02: Preview TTL expiry (600 ticks) + playerLeave mid-preview + rejoin c
   }
 });
 
-test("T3-03: Concurrent re-highlight by Player A + preview by Player B preserve strict per-player particle isolation", async () => {
+test("T3-03: Concurrent white area lines by Player A + preview cancel by Player B preserve Alice's active lines", async () => {
   const sim = await bootFreshAddon();
   try {
     const pA = addMember(sim, "pA", "Alice", { location: { x: 8, y: 66, z: 8 } });
@@ -117,11 +117,12 @@ test("T3-03: Concurrent re-highlight by Player A + preview by Player B preserve 
     await createAreaFlow(sim, pA, { name: "AliceZone", shape: "rect", width: 1, depth: 1, action: "confirm" });
     sim.clearParticleLog();
 
-    // Alice starts re-highlighting her existing area
+    // Alice toggles white overlay lines ON for her existing area (visible to all players)
     await highlightAreaFlow(sim, pA, "AliceZone");
     const aliceHighlightColor = extractParticleRgb(getParticlesVisibleTo(sim, pA)[0]);
+    assert.deepStrictEqual(aliceHighlightColor, { red: 1.0, green: 1.0, blue: 1.0 });
 
-    // While Alice's highlight is active, Bob enters preview and then cancels
+    // While Alice's lines are active, Bob enters preview and then cancels
     await createAreaFlow(sim, pB, {
       name: "BobPreview",
       shape: "rect",
@@ -129,27 +130,20 @@ test("T3-03: Concurrent re-highlight by Player A + preview by Player B preserve 
       depth: 1,
       action: "cancel",
       onPreview: async () => {
-        const pAParticles = getParticlesVisibleTo(sim, pA);
-        const pBParticles = getParticlesVisibleTo(sim, pB);
-        assert.ok(pAParticles.length > 0, "Alice must keep seeing her highlight");
-        assert.ok(pBParticles.length > 0, "Bob must see his private preview");
-        const bobPreviewColor = extractParticleRgb(pBParticles[0]);
-        assert.ok(aliceHighlightColor && bobPreviewColor);
+        const allLines = sim.getParticleLog();
+        assert.ok(allLines.some((p) => p.location.x <= 16), "AliceZone lines must remain visible");
+        assert.ok(allLines.some((p) => p.location.x >= 32), "BobPreview lines must be visible");
       },
     });
 
-    // After Bob cancels his preview, Alice's highlight must STILL continue ticking!
-    const aliceCountBefore = getParticlesVisibleTo(sim, pA).length;
-    const bobCountBefore = getParticlesVisibleTo(sim, pB).length;
+    // After Bob cancels his preview, AliceZone's white lines must STILL continue refreshing while BobPreview stops!
+    const beforeTickLogLen = sim.getParticleLog().length;
     await sim.tick(25);
+    const newEntries = sim.getParticleLog().slice(beforeTickLogLen);
+    assert.ok(newEntries.length > 0, "Cancelling Bob's preview must NOT terminate Alice's toggled area lines");
     assert.ok(
-      getParticlesVisibleTo(sim, pA).length > aliceCountBefore,
-      "Cancelling Bob's preview must NOT terminate Alice's highlight"
-    );
-    assert.strictEqual(
-      getParticlesVisibleTo(sim, pB).length,
-      bobCountBefore,
-      "Bob must receive 0 particles after cancelling his preview"
+      newEntries.every((p) => p.location.x <= 16.01),
+      "Only AliceZone lines may keep refreshing after Bob cancels his preview"
     );
   } finally {
     sim.shutdown();

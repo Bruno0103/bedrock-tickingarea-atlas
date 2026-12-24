@@ -9,9 +9,10 @@ Addon modular, leve e resiliente a atualizações para **Minecraft: Bedrock Edit
 ## Principais Recursos
 
 - **Exclusivamente `/tickingarea` nativo:** toda área persistente usa `Dimension.runCommand("tickingarea ...")` síncrono (sem `/` inicial, sem `runCommandAsync`, sem `world.tickingAreaManager` e sem entidades/bots falsos carregadores de chunk).
-- **Prévia com mapa e demarcação antes da confirmação:**
+- **Prévia com mapa, linhas brancas sobrepostas e deslocamento antes da confirmação:**
   - Mapa interativo **13×13 chunks** em Unicode (`█▓▒░` + códigos `§`) com paleta atualizada para Bedrock **26.70**, escaneamento cooperativo via `system.runJob` e cache LRU+TTL em RAM.
-  - Demarcação de bordas por jogador via partícula leve `ta:border_marker` (reaproveitando `textures/particle/particles` vanilla + RGB Molang), com fallback automático para `minecraft:colored_flame_particle`, limite `<= 48` partículas por atualização e **zero intervalos ativos quando ocioso**.
+  - **Linhas brancas sobrepostas** (`ta_border_line_overlay` com `DisableDepthTest`, `DisableDepthWrite`, `DisableCulling` e `depthFunc: "Always"`) formando um wireframe 3D alinhado aos chunks, **visíveis para todos os jogadores** na dimensão e com **ativação/desativação pelo menu** (global ou por área), limite de partículas respeitado e **zero intervalos ativos quando ocioso**.
+  - Durante a criação, é possível **desativar o menu para caminhar e visualizar a demarcação** antes de confirmar (reabrir o Atlas volta direto para a prévia) e **deslocar a seleção** (`Norte / Sul / Leste / Oeste`, passo `1/2/4` chunks, centralizar no jogador ou zerar).
 - **Sobrevivência a atualizações:** zero APIs Beta, zero toggles experimentais, zero overrides de JSON UI (`ui/hud_screen.json` / `ui/server_form.json`), `"product_type": "addon"`, apenas `@minecraft/server` `2.3.0` e `@minecraft/server-ui` `2.0.0`.
 - **Arquitetura modular desacoplada com Pub/Sub assíncrono:** 12 módulos ES independentes comunicando-se por 24 tópicos canônicos com backpressure, coalescing e isolamento de erros.
 - **Controle de acesso e Painel Admin:**

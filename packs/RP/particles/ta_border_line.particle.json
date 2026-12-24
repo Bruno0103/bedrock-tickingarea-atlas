@@ -1,0 +1,49 @@
+{
+  "format_version": "1.10.0",
+  "particle_effect": {
+    "description": {
+      "identifier": "ta:border_line",
+      "basic_render_parameters": {
+        "material": "ta_border_line_overlay",
+        "texture": "textures/particle/ta_line_white"
+      }
+    },
+    "components": {
+      "minecraft:emitter_rate_instant": {
+        "num_particles": 1
+      },
+      "minecraft:emitter_lifetime_once": {
+        "active_time": 0.05
+      },
+      "minecraft:emitter_shape_point": {},
+      "minecraft:particle_lifetime_expression": {
+        "max_lifetime": "variable.lifetime > 0 ? variable.lifetime : 0.7"
+      },
+      "minecraft:particle_initial_speed": 0,
+      "minecraft:particle_appearance_billboard": {
+        "size": [
+          "variable.half_len > 0 ? variable.half_len : 0.5",
+          "variable.half_thick > 0 ? variable.half_thick : 0.045"
+        ],
+        "facing_camera_mode": "direction_x",
+        "direction": {
+          "mode": "custom_direction",
+          "custom_direction": [
+            "variable.dx",
+            "variable.dy",
+            "variable.dz"
+          ]
+        },
+        "uv": {
+          "texture_width": 4,
+          "texture_height": 4,
+          "uv": [0, 0],
+          "uv_size": [4, 4]
+        }
+      },
+      "minecraft:particle_appearance_tinting": {
+        "color": [1.0, 1.0, 1.0, 1.0]
+      }
+    }
+  }
+}

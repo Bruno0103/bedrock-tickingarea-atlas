@@ -355,3 +355,185 @@ export function estimateRamMb(chunkCount, mbPerChunk = DEFAULT_MB_PER_CHUNK) {
   }
   return normalizeZero(Math.round(chunkCount * mbPerChunk * 100) / 100);
 }
+
+/**
+ * Shift a ChunkBounds record by integer chunk offsets (offsetCx, offsetCz).
+ * Preserves width, depth, and chunkCount deterministically.
+ * @param {{ minCx: number, maxCx: number, minCz: number, maxCz: number }} bounds
+ * @param {number} offsetCx
+ * @param {number} offsetCz
+ */
+export function shiftChunkBounds(bounds, offsetCx, offsetCz) {
+  assertValidBounds(bounds);
+  assertFiniteInteger(offsetCx, "offsetCx");
+  assertFiniteInteger(offsetCz, "offsetCz");
+  return buildChunkBounds(
+    bounds.minCx + offsetCx,
+    bounds.maxCx + offsetCx,
+    bounds.minCz + offsetCz,
+    bounds.maxCz + offsetCz
+  );
+}
+
+/**
+ * Generate exact chunk-aligned 3D wireframe box line segments for overlay rendering.
+ * Outer chunk faces span `[minCx*16, (maxCx+1)*16]` × `[minCz*16, (maxCz+1)*16]`
+ * and vertically from `yBase` to `yTop`.
+ *
+ * Each returned horizontal edge provides `axis: "x"|"z"`, `dx/dy/dz`, `length`,
+ * midpoint `(x, y, z)`, and a `checkX/checkZ` safely inside the covered chunk bounds
+ * for `isChunkLoaded()` checks.
+ *
+ * @param {{ minCx: number, maxCx: number, minCz: number, maxCz: number }} bounds
+ * @param {number} yBase
+ * @param {number} yTop
+ * @param {{ maxSegmentLength?: number, maxSegments?: number }} [options]
+ * @returns {Array<{
+ *   x: number, y: number, z: number,
+ *   checkX: number, checkZ: number,
+ *   dx: number, dy: number, dz: number,
+ *   length: number,
+ *   axis: "x"|"y"|"z",
+ *   kind: "edge"|"pillar"
+ * }>}
+ */
+export function generateWireframeSegments(bounds, yBase, yTop, options = {}) {
+  assertValidBounds(bounds);
+  assertFiniteNumber(yBase, "yBase");
+  assertFiniteNumber(yTop, "yTop");
+
+  const opts = options && typeof options === "object" ? options : {};
+  const maxSegLen =
+    typeof opts.maxSegmentLength === "number" && Number.isFinite(opts.maxSegmentLength) && opts.maxSegmentLength >= 1
+      ? opts.maxSegmentLength
+      : 64;
+  const maxSegments =
+    typeof opts.maxSegments === "number" && Number.isInteger(opts.maxSegments) && opts.maxSegments >= 1
+      ? opts.maxSegments
+      : 48;
+
+  const y0 = normalizeZero(Math.min(yBase, yTop));
+  const y1 = normalizeZero(Math.max(yBase, yTop));
+  const height = y1 - y0;
+
+  // Exact outer face boundaries of covered chunks (matches Java F3+G alignment)
+  const x0 = chunkToBlockMin(bounds.minCx);
+  const x1 = chunkToBlockMax(bounds.maxCx) + 1;
+  const z0 = chunkToBlockMin(bounds.minCz);
+  const z1 = chunkToBlockMax(bounds.maxCz) + 1;
+
+  const spanX = x1 - x0;
+  const spanZ = z1 - z0;
+  const eps = 0.05;
+
+  const segments = [];
+  const pushSeg = (seg) => {
+    if (segments.length >= maxSegments) return;
+    segments.push(seg);
+  };
+
+  const countX = Math.max(1, Math.ceil(spanX / maxSegLen));
+  const countZ = Math.max(1, Math.ceil(spanZ / maxSegLen));
+
+  const yLevels = height > 0.25 ? [y0, y1] : [y0];
+
+  // Horizontal X and Z loops (bottom, then top)
+  for (const y of yLevels) {
+    const segLenX = spanX / countX;
+    for (let i = 0; i < countX; i++) {
+      const mx = normalizeZero(x0 + (i + 0.5) * segLenX);
+      const cx = Math.min(x1 - eps, Math.max(x0 + eps, mx));
+      // North edge (z = z0)
+      pushSeg({
+        x: mx,
+        y,
+        z: normalizeZero(z0),
+        checkX: cx,
+        checkZ: normalizeZero(z0 + eps),
+        dx: 1,
+        dy: 0,
+        dz: 0,
+        length: segLenX,
+        axis: "x",
+        kind: "edge",
+      });
+      // South edge (z = z1)
+      pushSeg({
+        x: mx,
+        y,
+        z: normalizeZero(z1),
+        checkX: cx,
+        checkZ: normalizeZero(z1 - eps),
+        dx: 1,
+        dy: 0,
+        dz: 0,
+        length: segLenX,
+        axis: "x",
+        kind: "edge",
+      });
+    }
+
+    const segLenZ = spanZ / countZ;
+    for (let i = 0; i < countZ; i++) {
+      const mz = normalizeZero(z0 + (i + 0.5) * segLenZ);
+      const cz = Math.min(z1 - eps, Math.max(z0 + eps, mz));
+      // West edge (x = x0)
+      pushSeg({
+        x: normalizeZero(x0),
+        y,
+        z: mz,
+        checkX: normalizeZero(x0 + eps),
+        checkZ: cz,
+        dx: 0,
+        dy: 0,
+        dz: 1,
+        length: segLenZ,
+        axis: "z",
+        kind: "edge",
+      });
+      // East edge (x = x1)
+      pushSeg({
+        x: normalizeZero(x1),
+        y,
+        z: mz,
+        checkX: normalizeZero(x1 - eps),
+        checkZ: cz,
+        dx: 0,
+        dy: 0,
+        dz: 1,
+        length: segLenZ,
+        axis: "z",
+        kind: "edge",
+      });
+    }
+  }
+
+  // 4 vertical corner pillars
+  if (height > 0.25) {
+    const midY = normalizeZero((y0 + y1) / 2);
+    const corners = [
+      { x: x0, z: z0, cx: x0 + eps, cz: z0 + eps },
+      { x: x1, z: z0, cx: x1 - eps, cz: z0 + eps },
+      { x: x1, z: z1, cx: x1 - eps, cz: z1 - eps },
+      { x: x0, z: z1, cx: x0 + eps, cz: z1 - eps },
+    ];
+    for (const c of corners) {
+      pushSeg({
+        x: normalizeZero(c.x),
+        y: midY,
+        z: normalizeZero(c.z),
+        checkX: normalizeZero(c.cx),
+        checkZ: normalizeZero(c.cz),
+        dx: 0,
+        dy: 1,
+        dz: 0,
+        length: height,
+        axis: "y",
+        kind: "pillar",
+      });
+    }
+  }
+
+  return segments;
+}
+

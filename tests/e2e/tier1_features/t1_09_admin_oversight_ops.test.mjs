@@ -91,7 +91,7 @@ test("T1-09-02: Admin lists and filters ALL players' areas across Overworld, Net
   }
 });
 
-test("T1-09-03: Admin inspects on map & privately highlights another player's area", async () => {
+test("T1-09-03: Admin inspects on map & toggles white overlay lines for another player's area", async () => {
   const sim = await bootFreshAddon();
   try {
     const admin = addOperator(sim, "op1", "Admin", { location: { x: 8, y: 66, z: 8 } });
@@ -106,11 +106,11 @@ test("T1-09-03: Admin inspects on map & privately highlights another player's ar
     await submitAction(sim, admin, allList, { textContains: "InspectTarget" });
     const detail = await waitForForm(sim, admin);
 
-    // Highlight privately for Admin
+    // Toggle white overlay lines ON (visible to ALL players in dimension)
     await submitAction(sim, admin, detail, "highlight");
     await sim.tick(12);
-    assert.ok(getParticlesVisibleTo(sim, admin).length > 0, "Admin must see highlight particles");
-    assert.strictEqual(getParticlesVisibleTo(sim, pA).length, 0, "Target player must NOT see Admin's private highlight");
+    assert.ok(getParticlesVisibleTo(sim, admin).length > 0, "Admin must see white overlay lines");
+    assert.ok(getParticlesVisibleTo(sim, pA).length > 0, "Target player must also see white overlay lines");
     if (sim.getPendingForm(admin.id)) await dismissForm(sim, admin);
 
     // Also inspect on map

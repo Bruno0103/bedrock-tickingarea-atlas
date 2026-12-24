@@ -79,7 +79,16 @@ export const SEMANTIC_BUTTONS = Object.freeze({
     /\b(remover|excluir|apagar|deletar|revogar|remove|delete|revoke)\b(?!.*\b(todas|all)\b)/,
   ],
   highlight: [
-    /\b(destacar|demarcar|iluminar|mostrar bordas|highlight|show bounds|outline|beacon)\b/,
+    /\b(destacar|demarcar|iluminar|mostrar bordas|ativar linhas|desativar linhas|linhas brancas|highlight|show bounds|outline|beacon|white lines)\b/,
+  ],
+  lines_toggle: [
+    /\b(linhas das areas|area lines)\b/,
+  ],
+  hide_menu: [
+    /\b(desativar menu|fechar menu|hide menu|inspect lines)\b/,
+  ],
+  shift_selection: [
+    /\b(deslocar selecao|shift selection)\b/,
   ],
   rename: [
     /\b(renomear|alterar nome|editar nome|re-?tag|rename|preset)\b/,

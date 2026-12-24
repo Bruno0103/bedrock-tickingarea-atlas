@@ -70,7 +70,7 @@ test("T1-07-02: Inspect own area centers interactive 13x13 map on that area's co
   }
 });
 
-test("T1-07-03: Temporarily re-highlight existing area spawns per-player particles & auto-expires cleanly", async () => {
+test("T1-07-03: Toggle white overlay lines ON/OFF via area detail menu (visible to all players until turned off)", async () => {
   const sim = await bootFreshAddon();
   try {
     const pA = addMember(sim, "pA", "Alice", { location: { x: 8, y: 66, z: 8 } });
@@ -79,15 +79,22 @@ test("T1-07-03: Temporarily re-highlight existing area spawns per-player particl
     await createAreaFlow(sim, pA, { name: "HighlightFarm", shape: "rect", width: 2, depth: 2, action: "confirm" });
     sim.clearParticleLog();
 
+    // Toggle ON -> visible to BOTH Alice and Bob persistently
     await highlightAreaFlow(sim, pA, "HighlightFarm");
-    assert.ok(getParticlesVisibleTo(sim, pA).length > 0, "Alice must see re-highlight particles");
-    assert.strictEqual(getParticlesVisibleTo(sim, pB).length, 0, "Bob must NOT see Alice's private highlight");
+    assert.ok(getParticlesVisibleTo(sim, pA).length > 0, "Alice must see white overlay lines");
+    assert.ok(getParticlesVisibleTo(sim, pB).length > 0, "Bob must also see white overlay lines");
 
-    // Advance past highlight TTL (650 ticks > 600 tick cap) and verify auto-expiry
+    // Stays active past old 600-tick TTL until toggled OFF from menu
     await sim.tick(650);
-    const countAfterExpiry = sim.getParticleLog().length;
+    const countBeforeNext = sim.getParticleLog().length;
+    await sim.tick(25);
+    assert.ok(sim.getParticleLog().length > countBeforeNext, "White lines must persist while toggled ON");
+
+    // Toggle OFF -> stops immediately
+    await highlightAreaFlow(sim, pA, "HighlightFarm");
+    const countAfterOff = sim.getParticleLog().length;
     await sim.tick(40);
-    assert.strictEqual(sim.getParticleLog().length, countAfterExpiry, "Highlight must auto-expire cleanly");
+    assert.strictEqual(sim.getParticleLog().length, countAfterOff, "White lines must stop once toggled OFF");
   } finally {
     sim.shutdown();
   }

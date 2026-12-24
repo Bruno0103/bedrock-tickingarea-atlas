@@ -17,6 +17,8 @@ import {
   boundsOverlap,
   containsChunk,
   generatePerimeterPoints,
+  shiftChunkBounds,
+  generateWireframeSegments,
   estimateRamMb,
 } from "../../packs/BP/scripts/modules/core/geometry.js";
 
@@ -204,5 +206,44 @@ describe("core/geometry", () => {
     assert.throws(() => estimateRamMb(NaN), RangeError);
     assert.throws(() => estimateRamMb(Infinity), RangeError);
     assert.throws(() => estimateRamMb(5, -1), RangeError);
+  });
+
+  it("shifts chunk bounds deterministically while preserving width, depth, and chunkCount", () => {
+    const base = normalizeRectBounds({ x: 0, z: 0 }, { x: 31, z: 15 }); // cx 0..1, cz 0..0 (2x1)
+    const shifted = shiftChunkBounds(base, -2, 3);
+    assert.equal(shifted.minCx, -2);
+    assert.equal(shifted.maxCx, -1);
+    assert.equal(shifted.minCz, 3);
+    assert.equal(shifted.maxCz, 3);
+    assert.equal(shifted.width, base.width);
+    assert.equal(shifted.depth, base.depth);
+    assert.equal(shifted.chunkCount, base.chunkCount);
+    assert.equal(shifted.minBlockX, -32);
+    assert.equal(shifted.maxBlockX, -1);
+    assert.equal(shifted.minBlockZ, 48);
+    assert.equal(shifted.maxBlockZ, 63);
+    assert.throws(() => shiftChunkBounds(base, 1.5, 0), RangeError);
+  });
+
+  it("generates chunk-aligned 3D wireframe box segments strictly inside bounds check coords", () => {
+    const b = normalizeRectBounds({ x: 0, z: 0 }, { x: 31, z: 15 }); // 2x1 chunks: x=[0..32], z=[0..16]
+    const segs = generateWireframeSegments(b, 64, 80, { maxSegmentLength: 64, maxSegments: 48 });
+    // 4 bottom edges + 4 top edges + 4 vertical corner pillars = 12 segments
+    assert.equal(segs.length, 12);
+    const edges = segs.filter((s) => s.kind === "edge");
+    const pillars = segs.filter((s) => s.kind === "pillar");
+    assert.equal(edges.length, 8);
+    assert.equal(pillars.length, 4);
+
+    // Every check coordinate lies inside the exact covered chunk bounds (no adjacent unloaded chunk false negatives)
+    for (const s of segs) {
+      assert.equal(containsChunk(b, blockToChunk(s.checkX), blockToChunk(s.checkZ)), true);
+      assert.ok(s.length > 0);
+    }
+
+    // Large 10x10 area (160x160 blocks) splits segments while respecting maxSegments cap
+    const large = normalizeRectBounds({ x: 0, z: 0 }, { x: 159, z: 159 });
+    const largeSegs = generateWireframeSegments(large, 64, 80, { maxSegmentLength: 64, maxSegments: 24 });
+    assert.ok(largeSegs.length > 0 && largeSegs.length <= 24);
   });
 });

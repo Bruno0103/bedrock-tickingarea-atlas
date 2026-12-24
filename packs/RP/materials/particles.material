@@ -1,0 +1,13 @@
+{
+  "materials": {
+    "version": "1.0.0",
+    "ta_border_line_overlay:particles_alpha": {
+      "+states": [
+        "DisableDepthTest",
+        "DisableDepthWrite",
+        "DisableCulling"
+      ],
+      "depthFunc": "Always"
+    }
+  }
+}

@@ -1,5 +1,5 @@
 /**
- * Tier 1 — Lightweight Pre-Confirmation World Demarcation (6 tests — F10)
+ * Tier 1 — White Overlay Wireframe Lines, Toggle Controls, Hide-Menu Preview & Selection Shift (F10)
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -12,16 +12,31 @@ import {
   extractParticleRgb,
   assertCoreInvariants,
 } from "../harness/e2e_helpers.mjs";
-import { createAreaFlow, highlightAreaFlow } from "../harness/ui_driver.mjs";
+import {
+  createAreaFlow,
+  highlightAreaFlow,
+  openMainMenu,
+  submitAction,
+  submitModal,
+  submitConfirm,
+  waitForForm,
+  dismissForm,
+} from "../harness/ui_driver.mjs";
 
-test("T1-05-01: Preview spawns per-player ta:border_marker particles via player.spawnParticle invisible to other players", async () => {
+const WHITE_LINE_IDS = new Set([
+  "ta:border_line",
+  "ta:border_line_flat",
+  "ta:border_line_vertical",
+]);
+
+test("T1-05-01: Preview emits pure-white overlay wireframe lines on dimension visible to ALL players", async () => {
   const sim = await bootFreshAddon();
   try {
     const playerA = addMember(sim, "pA", "Alice", { location: { x: 8, y: 66, z: 8 } });
     const playerB = addMember(sim, "pB", "Bob", { location: { x: 10, y: 66, z: 10 } });
 
     await createAreaFlow(sim, playerA, {
-      name: "PreviewOnlyA",
+      name: "PreviewAllA",
       shape: "rect",
       width: 2,
       depth: 2,
@@ -30,15 +45,19 @@ test("T1-05-01: Preview spawns per-player ta:border_marker particles via player.
       onPreview: async () => {
         const pA = getParticlesVisibleTo(sim, playerA);
         const pB = getParticlesVisibleTo(sim, playerB);
-        assert.ok(pA.length > 0, "Previewing player A must see perimeter particles");
-        assert.strictEqual(pB.length, 0, "Nearby player B must NOT see player A's private preview particles");
+        assert.ok(pA.length > 0, "Previewing player A must see white overlay lines");
+        assert.strictEqual(pB.length, pA.length, "All players in dimension must see the white overlay lines");
+        assert.ok(pA.some((p) => p.effectName === "ta:border_line"));
+        assert.ok(pA.some((p) => p.effectName === "ta:border_line_flat"));
+        assert.ok(pA.some((p) => p.effectName === "ta:border_line_vertical"));
         for (const p of pA) {
-          assert.strictEqual(p.scope, "player");
-          assert.strictEqual(p.effectName, "ta:border_marker");
-          assert.notStrictEqual(p.effectName, "minecraft:redstone_wire_dust_particle");
+          assert.strictEqual(p.scope, "dimension");
+          assert.ok(WHITE_LINE_IDS.has(p.effectName));
           const rgb = extractParticleRgb(p);
-          assert.ok(rgb, "Expected MolangVariableMap RGB color on ta:border_marker");
-          assert.ok(rgb.red >= 0 && rgb.red <= 1 && rgb.green >= 0 && rgb.green <= 1 && rgb.blue >= 0 && rgb.blue <= 1);
+          assert.ok(rgb, "Expected white MolangVariableMap RGB color on line particles");
+          assert.strictEqual(rgb.red, 1.0);
+          assert.strictEqual(rgb.green, 1.0);
+          assert.strictEqual(rgb.blue, 1.0);
         }
         assertMaxParticlesPerTick(sim, playerA.id, 48);
       },
@@ -49,10 +68,10 @@ test("T1-05-01: Preview spawns per-player ta:border_marker particles via player.
   }
 });
 
-test("T1-05-02: Graceful fallback to minecraft:colored_flame_particle / dimension.spawnParticle when primary unavailable", async () => {
+test("T1-05-02: Graceful fallback to minecraft:colored_flame_particle when custom line particles fail", async () => {
   const sim = await bootFreshAddon({ enablePlayerSpawnParticle: false });
   try {
-    sim.setFailCustomParticleEffect("ta:border_marker");
+    sim.setFailCustomParticleEffect("ta:border_line");
     const player = addMember(sim, "p1", "FallbackUser", { location: { x: 8, y: 66, z: 8 } });
 
     await createAreaFlow(sim, player, {
@@ -66,11 +85,11 @@ test("T1-05-02: Graceful fallback to minecraft:colored_flame_particle / dimensio
         assert.ok(particles.length > 0, "Fallback particle path must still emit demarcation markers");
         assert.ok(
           particles.every((p) => p.scope === "dimension"),
-          "When player.spawnParticle is unavailable, demarcation must fall back to dimension.spawnParticle"
+          "Dimension scope must be used so all players remain able to see the demarcation"
         );
         assert.ok(
           particles.every((p) => p.effectName === "minecraft:colored_flame_particle"),
-          "When ta:border_marker fails, demarcation must fall back to minecraft:colored_flame_particle"
+          "When custom line particles fail, demarcation must fall back to minecraft:colored_flame_particle"
         );
       },
     });
@@ -79,42 +98,38 @@ test("T1-05-02: Graceful fallback to minecraft:colored_flame_particle / dimensio
   }
 });
 
-test("T1-05-03: Distinct Molang RGB colors between candidate preview and existing area highlight", async () => {
+test("T1-05-03: Both preview and toggled active areas render pure-white overlay lines toggleable from Main Menu", async () => {
   const sim = await bootFreshAddon();
   try {
-    const p = addMember(sim, "p1", "ColorCheck", { location: { x: 8, y: 66, z: 8 } });
-    let previewRgb = null;
+    const pA = addMember(sim, "p1", "ColorCheck", { location: { x: 8, y: 66, z: 8 } });
+    const pB = addMember(sim, "p2", "Observer", { location: { x: 8, y: 66, z: 8 } });
 
-    await createAreaFlow(sim, p, {
-      name: "ColoredArea",
+    await createAreaFlow(sim, pA, {
+      name: "WhiteLineArea",
       shape: "rect",
       width: 1,
       depth: 1,
       preset: "work",
       action: "confirm",
-      onPreview: async () => {
-        const previewParticles = getParticlesVisibleTo(sim, p);
-        assert.ok(previewParticles.length > 0);
-        previewRgb = extractParticleRgb(previewParticles[0]);
-      },
     });
 
+    // Enable ALL area lines from Main Menu
     sim.clearParticleLog();
-    await highlightAreaFlow(sim, p, "ColoredArea");
-    const highlightParticles = getParticlesVisibleTo(sim, p);
-    assert.ok(highlightParticles.length > 0, "Highlight must emit particles");
-    const highlightRgb = extractParticleRgb(highlightParticles[0]);
+    const menu1 = await openMainMenu(sim, pA);
+    await submitAction(sim, pA, menu1, "lines_toggle");
+    await sim.tick(12);
+    assert.ok(getParticlesVisibleTo(sim, pA).length > 0, "Global toggle ON must display white lines to player A");
+    assert.ok(getParticlesVisibleTo(sim, pB).length > 0, "Global toggle ON must display white lines to ALL players");
+    const rgb = extractParticleRgb(getParticlesVisibleTo(sim, pA)[0]);
+    assert.deepStrictEqual(rgb, { red: 1.0, green: 1.0, blue: 1.0 });
 
-    assert.ok(previewRgb && highlightRgb, "Both preview and highlight must provide Molang RGB");
-    const sameColor =
-      Math.abs(previewRgb.red - highlightRgb.red) < 0.01 &&
-      Math.abs(previewRgb.green - highlightRgb.green) < 0.01 &&
-      Math.abs(previewRgb.blue - highlightRgb.blue) < 0.01;
-    assert.strictEqual(
-      sameColor,
-      false,
-      `Preview RGB ${JSON.stringify(previewRgb)} and Highlight RGB ${JSON.stringify(highlightRgb)} must be visually distinct`
-    );
+    // Disable ALL area lines from Main Menu
+    const menu2 = await waitForForm(sim, pA);
+    await submitAction(sim, pA, menu2, "lines_toggle");
+    await dismissForm(sim, pA);
+    const countAfterOff = sim.getParticleLog().length;
+    await sim.tick(30);
+    assert.strictEqual(sim.getParticleLog().length, countAfterOff, "Global toggle OFF must stop white lines immediately");
   } finally {
     sim.shutdown();
   }
@@ -146,12 +161,12 @@ test("T1-05-04: Non-conflicting setActionBar preview banner shown with ZERO setT
   }
 });
 
-test("T1-05-05: Confirming or cancelling preview immediately stops all further particle emissions", async () => {
+test("T1-05-05: Confirming or cancelling preview immediately stops all further line emissions", async () => {
   const sim = await bootFreshAddon();
   try {
     const p = addMember(sim, "p1", "StopCheck", { location: { x: 8, y: 66, z: 8 } });
 
-    // Case A: Cancel stops particles
+    // Case A: Cancel stops lines
     await createAreaFlow(sim, p, {
       name: "CancelMe",
       shape: "rect",
@@ -160,15 +175,15 @@ test("T1-05-05: Confirming or cancelling preview immediately stops all further p
       action: "cancel",
     });
     const afterCancelCount = sim.getParticleLog().length;
-    assert.ok(afterCancelCount > 0, "Preview must have emitted particles prior to Cancel");
+    assert.ok(afterCancelCount > 0, "Preview must have emitted white lines prior to Cancel");
     await sim.tick(50);
     assert.strictEqual(
       sim.getParticleLog().length,
       afterCancelCount,
-      "Zero particles may be emitted after Cancel"
+      "Zero line particles may be emitted after Cancel"
     );
 
-    // Case B: Confirm stops particles
+    // Case B: Confirm stops preview lines
     sim.clearParticleLog();
     await createAreaFlow(sim, p, {
       name: "ConfirmMe",
@@ -178,19 +193,19 @@ test("T1-05-05: Confirming or cancelling preview immediately stops all further p
       action: "confirm",
     });
     const afterConfirmCount = sim.getParticleLog().length;
-    assert.ok(afterConfirmCount > 0, "Preview must have emitted particles prior to Confirm");
+    assert.ok(afterConfirmCount > 0, "Preview must have emitted white lines prior to Confirm");
     await sim.tick(50);
     assert.strictEqual(
       sim.getParticleLog().length,
       afterConfirmCount,
-      "Zero particles may be emitted after Confirm"
+      "Zero preview line particles may be emitted after Confirm"
     );
   } finally {
     sim.shutdown();
   }
 });
 
-test("T1-05-06: Zero idle tick intervals remain active when no preview or highlight sessions exist", async () => {
+test("T1-05-06: Zero idle tick intervals remain active when no preview or toggled areas exist", async () => {
   const sim = await bootFreshAddon();
   try {
     const p = addMember(sim, "p1", "IdleIntervalUser", { location: { x: 8, y: 66, z: 8 } });
@@ -214,6 +229,63 @@ test("T1-05-06: Zero idle tick intervals remain active when no preview or highli
     sim.markIdleBaseline();
     await sim.tick(100);
     assert.strictEqual(sim.getIdleTickWorkCount(), 0);
+  } finally {
+    sim.shutdown();
+  }
+});
+
+test("T1-05-07: Player can hide menu to inspect white lines, shift selection, and confirm shifted bounds", async () => {
+  const sim = await bootFreshAddon();
+  try {
+    const p = addMember(sim, "p1", "Inspector", { location: { x: 8, y: 66, z: 8 } }); // chunk (0, 0)
+
+    const mainMenu = await openMainMenu(sim, p);
+    await submitAction(sim, p, mainMenu, "create_area");
+    const modal = await waitForForm(sim, p);
+    await submitModal(sim, p, modal, {
+      displayName: "ShiftedFarm",
+      shape: "rect",
+      width: 1,
+      depth: 1,
+      preset: "afk_farm",
+    });
+    const preview1 = await waitForForm(sim, p, { maxTicks: 60 });
+
+    // Hide menu to inspect white lines BEFORE confirming!
+    await submitAction(sim, p, preview1, "hide_menu");
+    assert.strictEqual(sim.getPendingForm(p.id), null, "Menu must be closed during inspection");
+    assert.strictEqual(sim.getAllTickingAreas().length, 0, "No /tickingarea may exist yet while inspecting");
+
+    const countAtHide = sim.getParticleLog().length;
+    await sim.tick(30);
+    assert.ok(sim.getParticleLog().length > countAtHide, "White overlay lines must stay visible while menu is hidden");
+
+    // Reopen Atlas -> resumes directly at Preview screen
+    const resumedPreview = await openMainMenu(sim, p);
+    assert.ok(resumedPreview.plainTitle.toLowerCase().includes("shiftedfarm"), "Reopening Atlas must resume active Preview");
+
+    // Open Shift Selection -> move East (+1 cx) and South (+1 cz)
+    await submitAction(sim, p, resumedPreview, "shift_selection");
+    const shiftMenu = await waitForForm(sim, p);
+    await submitAction(sim, p, shiftMenu, "pan_east");
+    const shiftMenu2 = await waitForForm(sim, p);
+    await submitAction(sim, p, shiftMenu2, "pan_south");
+    const shiftMenu3 = await waitForForm(sim, p);
+    await submitAction(sim, p, shiftMenu3, "back");
+
+    const shiftedPreview = await waitForForm(sim, p, { maxTicks: 60 });
+    assert.ok(shiftedPreview.plainBody.includes("ΔX=1"), "Preview must display updated X chunk offset");
+    assert.ok(shiftedPreview.plainBody.includes("ΔZ=1"), "Preview must display updated Z chunk offset");
+
+    // Confirm creation -> area must be created at shifted chunk (1, 1) = blocks [16..31, 16..31]
+    await submitConfirm(sim, p, shiftedPreview, true);
+    await sim.tick(6);
+    const areas = sim.getAllTickingAreas();
+    assert.strictEqual(areas.length, 1);
+    assert.strictEqual(areas[0].minCx, 1);
+    assert.strictEqual(areas[0].minCz, 1);
+    assert.strictEqual(areas[0].maxCx, 1);
+    assert.strictEqual(areas[0].maxCz, 1);
   } finally {
     sim.shutdown();
   }

@@ -1,24 +1,31 @@
 /**
  * @module visual/demarcation
- * Lightweight zero-entity pre-confirmation world demarcation & active-area highlighting.
- * Uses per-player `ta:border_marker` particles (vanilla `textures/particle/particles`,
- * Molang RGB + lifetime) with `minecraft:colored_flame_particle` fallback, strictly
- * capped at `<= policy.maxParticlesPerRefresh` (default 48) every `particleIntervalTicks`
- * (default 10) and **zero idle intervals** when no sessions are active.
+ * Zero-entity white overlay wireframe line rendering for pre-confirmation previews
+ * and toggleable active ticking areas visible to **all players** in the dimension.
+ *
+ * Uses custom RP material `ta_border_line_overlay` (`DisableDepthTest`, `DisableDepthWrite`,
+ * `DisableCulling`, `depthFunc: "Always"`) with solid pure-white 4x4 texture
+ * (`textures/particle/ta_line_white`) via `ta:border_line`, `ta:border_line_flat`, and
+ * `ta:border_line_vertical` emitted on `dimension.spawnParticle(...)`.
+ *
+ * Falls back cleanly to `minecraft:colored_flame_particle` if custom particles fail.
+ * Maintains **zero idle intervals** when no previews, highlights, or toggled areas are active.
  */
 
-import { generatePerimeterPoints } from "../core/geometry.js";
+import { generateWireframeSegments } from "../core/geometry.js";
 import { TOPICS, DEFAULT_TOPIC_CONFIGS } from "../core/pubsub.js";
 
-export const PRIMARY_PARTICLE_ID = "ta:border_marker";
+export const LINE_PARTICLE_ID = "ta:border_line";
+export const LINE_FLAT_PARTICLE_ID = "ta:border_line_flat";
+export const LINE_VERTICAL_PARTICLE_ID = "ta:border_line_vertical";
+export const PRIMARY_PARTICLE_ID = LINE_PARTICLE_ID;
 export const FALLBACK_PARTICLE_ID = "minecraft:colored_flame_particle";
 export const DEFAULT_HIGHLIGHT_TICKS = 200;
+export const DEFAULT_WIREFRAME_HEIGHT = 16;
+export const LINE_HALF_THICKNESS = 0.045;
+export const VERTICAL_HALF_THICKNESS = 0.055;
 
-const COLOR_PREVIEW = Object.freeze({ red: 0.15, green: 0.9, blue: 1.0 });
-const COLOR_PREVIEW_CORNER = Object.freeze({ red: 1.0, green: 0.85, blue: 0.2 });
-const COLOR_HIGHLIGHT = Object.freeze({ red: 0.2, green: 0.95, blue: 0.45 });
-const COLOR_HIGHLIGHT_CORNER = Object.freeze({ red: 1.0, green: 0.95, blue: 0.35 });
-const COLOR_OVERLAP = Object.freeze({ red: 1.0, green: 0.28, blue: 0.28 });
+const COLOR_WHITE = Object.freeze({ red: 1.0, green: 1.0, blue: 1.0 });
 
 function ensureTopic(pubsub, topic) {
   if (!pubsub) return;
@@ -71,7 +78,7 @@ function resolveCurrentTick(system, fallbackTick) {
 }
 
 /**
- * Create the lightweight demarcation controller.
+ * Create the lightweight white-overlay-line demarcation controller.
  * @param {{
  *   world: any,
  *   system: any,
@@ -91,8 +98,10 @@ export function createDemarcation(deps = {}) {
 
   /** @type {Map<string, any>} Live player refs keyed by playerId (purged on stop/leave) */
   const playerRefs = new Map();
-  /** @type {Map<string, { kind: "preview"|"highlight", session: any, expiresAtTick: number, points: Array<any>, hasOverlap: boolean }>} */
+  /** @type {Map<string, { kind: "preview"|"highlight", session: any, expiresAtTick: number, segments: Array<any>, hasOverlap: boolean }>} */
   const sessions = new Map();
+  /** @type {Map<string, { areaId: string, dimensionId: string, bounds: any, yBase: number, yTop: number, segments: Array<any> }>} Persistent toggleable white lines visible to all players */
+  const visibleAreas = new Map();
 
   let intervalHandle = null;
   let intervalPeriod = 0;
@@ -140,15 +149,61 @@ export function createDemarcation(deps = {}) {
     }
   }
 
-  function buildMolang(rgb, isCorner, lifetimeSec) {
+  function setWhiteColor(m) {
+    m.setFloat("variable.color.r", COLOR_WHITE.red);
+    m.setFloat("variable.color.g", COLOR_WHITE.green);
+    m.setFloat("variable.color.b", COLOR_WHITE.blue);
+  }
+
+  function buildLineMolang(seg, lifetimeSec) {
     if (!MolangCtor) return undefined;
     try {
       const m = new MolangCtor();
       if (typeof m.setFloat === "function") {
-        m.setFloat("variable.color.r", rgb.red);
-        m.setFloat("variable.color.g", rgb.green);
-        m.setFloat("variable.color.b", rgb.blue);
-        m.setFloat("variable.size", isCorner ? 0.34 : 0.22);
+        setWhiteColor(m);
+        m.setFloat("variable.dx", seg.dx);
+        m.setFloat("variable.dy", seg.dy);
+        m.setFloat("variable.dz", seg.dz);
+        m.setFloat("variable.half_len", Math.max(0.25, seg.length / 2));
+        m.setFloat("variable.half_thick", LINE_HALF_THICKNESS);
+        m.setFloat("variable.lifetime", lifetimeSec);
+      }
+      return m;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function buildFlatMolang(seg, lifetimeSec) {
+    if (!MolangCtor) return undefined;
+    try {
+      const m = new MolangCtor();
+      if (typeof m.setFloat === "function") {
+        setWhiteColor(m);
+        const halfLen = Math.max(0.25, seg.length / 2);
+        if (seg.axis === "x") {
+          m.setFloat("variable.half_x", halfLen);
+          m.setFloat("variable.half_z", LINE_HALF_THICKNESS);
+        } else {
+          m.setFloat("variable.half_x", LINE_HALF_THICKNESS);
+          m.setFloat("variable.half_z", halfLen);
+        }
+        m.setFloat("variable.lifetime", lifetimeSec);
+      }
+      return m;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function buildVerticalMolang(seg, lifetimeSec) {
+    if (!MolangCtor) return undefined;
+    try {
+      const m = new MolangCtor();
+      if (typeof m.setFloat === "function") {
+        setWhiteColor(m);
+        m.setFloat("variable.half_len", Math.max(0.25, seg.length / 2));
+        m.setFloat("variable.half_thick", VERTICAL_HALF_THICKNESS);
         m.setFloat("variable.lifetime", lifetimeSec);
       }
       return m;
@@ -158,7 +213,7 @@ export function createDemarcation(deps = {}) {
   }
 
   function stopIntervalIfIdle() {
-    if (sessions.size > 0) return;
+    if (sessions.size > 0 || visibleAreas.size > 0) return;
     if (intervalHandle !== null && system && typeof system.clearRun === "function") {
       try {
         system.clearRun(intervalHandle);
@@ -171,7 +226,9 @@ export function createDemarcation(deps = {}) {
   }
 
   function ensureInterval() {
-    if (sessions.size === 0 || !system || typeof system.runInterval !== "function") return;
+    if ((sessions.size === 0 && visibleAreas.size === 0) || !system || typeof system.runInterval !== "function") {
+      return;
+    }
     const { particleIntervalTicks } = getPolicy();
     if (intervalHandle !== null && intervalPeriod === particleIntervalTicks) return;
     if (intervalHandle !== null && typeof system.clearRun === "function") {
@@ -187,66 +244,62 @@ export function createDemarcation(deps = {}) {
     }, particleIntervalTicks);
   }
 
-  function spawnMarker(player, dimension, dimensionId, pt, rgb, lifetimeSec) {
-    if (!dimension) return false;
-    const loc = { x: pt.x, y: pt.y, z: pt.z };
-
-    // Explicit unloaded-chunk guard before spawning
-    if (typeof dimension.isChunkLoaded === "function") {
-      try {
-        if (!dimension.isChunkLoaded(loc)) return false;
-      } catch {
-        return false;
-      }
+  function isChunkLoadedSafe(dimension, checkLoc) {
+    if (typeof dimension.isChunkLoaded !== "function") return true;
+    try {
+      return Boolean(dimension.isChunkLoaded(checkLoc));
+    } catch {
+      return false;
     }
+  }
 
-    const molang = buildMolang(rgb, pt.isCorner, lifetimeSec);
+  function emitOneParticle(dimension, fallbackPlayer, particleId, loc, molang) {
     const usePrimary = !primaryParticleBroken;
-    const particleId = usePrimary ? PRIMARY_PARTICLE_ID : FALLBACK_PARTICLE_ID;
+    const effectiveId = usePrimary ? particleId : FALLBACK_PARTICLE_ID;
 
-    // Prefer per-player spawnParticle so previews remain private and lightweight
-    if (typeof player.spawnParticle === "function") {
+    // Emit on dimension FIRST so white overlay lines are visible to ALL players!
+    if (typeof dimension.spawnParticle === "function") {
       try {
         if (molang !== undefined && usePrimary) {
-          player.spawnParticle(particleId, loc, molang);
+          dimension.spawnParticle(effectiveId, loc, molang);
         } else {
-          player.spawnParticle(particleId, loc);
+          dimension.spawnParticle(effectiveId, loc);
         }
         return true;
       } catch (err) {
         if (usePrimary) {
           primaryParticleBroken = true;
-          logger?.warn?.("visual/demarcation", "Primary particle failed; switching to fallback", {
-            error: String(err?.message ?? err),
-          });
-          try {
-            player.spawnParticle(FALLBACK_PARTICLE_ID, loc);
-            return true;
-          } catch {
-            return false;
-          }
-        }
-        // Fallback to dimension.spawnParticle only if player.spawnParticle threw unexpectedly
-      }
-    }
-
-    if (typeof dimension.spawnParticle === "function") {
-      const useDimPrimary = molang !== undefined && !primaryParticleBroken;
-      try {
-        if (useDimPrimary) {
-          dimension.spawnParticle(PRIMARY_PARTICLE_ID, loc, molang);
-        } else {
-          dimension.spawnParticle(FALLBACK_PARTICLE_ID, loc);
-        }
-        return true;
-      } catch (err) {
-        if (useDimPrimary) {
-          primaryParticleBroken = true;
-          logger?.warn?.("visual/demarcation", "Primary dimension particle failed; switching to fallback", {
+          logger?.warn?.("visual/demarcation", "Primary line particle failed; switching to fallback", {
+            particleId,
             error: String(err?.message ?? err),
           });
           try {
             dimension.spawnParticle(FALLBACK_PARTICLE_ID, loc);
+            return true;
+          } catch {
+            // fall through to player fallback
+          }
+        }
+      }
+    }
+
+    if (fallbackPlayer && typeof fallbackPlayer.spawnParticle === "function") {
+      try {
+        if (molang !== undefined && !primaryParticleBroken) {
+          fallbackPlayer.spawnParticle(particleId, loc, molang);
+        } else {
+          fallbackPlayer.spawnParticle(FALLBACK_PARTICLE_ID, loc);
+        }
+        return true;
+      } catch (err) {
+        if (!primaryParticleBroken) {
+          primaryParticleBroken = true;
+          logger?.warn?.("visual/demarcation", "Player fallback line particle failed; switching to fallback", {
+            particleId,
+            error: String(err?.message ?? err),
+          });
+          try {
+            fallbackPlayer.spawnParticle(FALLBACK_PARTICLE_ID, loc);
             return true;
           } catch {
             return false;
@@ -259,6 +312,53 @@ export function createDemarcation(deps = {}) {
     return false;
   }
 
+  function renderWireframe(dimension, dimensionId, segments, lifetimeSec, maxParticles, fallbackPlayer = null) {
+    if (!dimension || !Array.isArray(segments) || segments.length === 0) return 0;
+    let spawned = 0;
+
+    for (let i = 0; i < segments.length && spawned < maxParticles; i++) {
+      const seg = segments[i];
+      const clampedY = clampY(dimension, dimensionId, seg.y);
+      const loc = { x: seg.x, y: clampedY, z: seg.z };
+      const checkLoc = { x: seg.checkX, y: clampedY, z: seg.checkZ };
+
+      if (!isChunkLoadedSafe(dimension, checkLoc)) continue;
+
+      if (seg.kind === "pillar") {
+        const molang = buildVerticalMolang(seg, lifetimeSec);
+        if (emitOneParticle(dimension, fallbackPlayer, LINE_VERTICAL_PARTICLE_ID, loc, molang)) {
+          spawned++;
+        }
+        continue;
+      }
+
+      // Horizontal edge: vertical ribbon (side views) + flat XZ ribbon (top/bottom views)
+      const lineMolang = buildLineMolang(seg, lifetimeSec);
+      if (emitOneParticle(dimension, fallbackPlayer, LINE_PARTICLE_ID, loc, lineMolang)) {
+        spawned++;
+      }
+
+      if (spawned < maxParticles && !primaryParticleBroken) {
+        const flatMolang = buildFlatMolang(seg, lifetimeSec);
+        if (emitOneParticle(dimension, fallbackPlayer, LINE_FLAT_PARTICLE_ID, loc, flatMolang)) {
+          spawned++;
+        }
+      }
+    }
+
+    return spawned;
+  }
+
+  function computeYWindow(dim, dimensionId, rawY) {
+    const yBase = clampY(dim, dimensionId, rawY);
+    const yTop = clampY(dim, dimensionId, yBase + DEFAULT_WIREFRAME_HEIGHT);
+    const safeTop = yTop > yBase + 0.5 ? yTop : clampY(dim, dimensionId, yBase - DEFAULT_WIREFRAME_HEIGHT);
+    return {
+      yBase: Math.min(yBase, safeTop),
+      yTop: Math.max(yBase, safeTop),
+    };
+  }
+
   function renderSession(playerId, entry, nowTick, policy) {
     const player = resolvePlayer(playerId);
     if (!player) {
@@ -266,47 +366,28 @@ export function createDemarcation(deps = {}) {
       return 0;
     }
 
-    const playerDimId = player.dimension?.id ?? entry.session.dimensionId;
-    if (playerDimId !== entry.session.dimensionId) {
-      // Do not spawn cross-dimension particles; keep session alive until TTL
-      return 0;
-    }
-
     const dim = getDimension(entry.session.dimensionId);
     if (!dim) return 0;
 
-    const lifetimeSec = Math.max(0.5, (policy.particleIntervalTicks / 20) * 1.4);
-    const maxPts = Math.min(entry.points.length, policy.maxParticlesPerRefresh);
-    let spawned = 0;
+    const lifetimeSec = Math.max(0.55, (policy.particleIntervalTicks / 20) * 1.45);
+    const spawned = renderWireframe(
+      dim,
+      entry.session.dimensionId,
+      entry.segments,
+      lifetimeSec,
+      policy.maxParticlesPerRefresh,
+      player
+    );
 
-    for (let i = 0; i < maxPts; i++) {
-      const pt = entry.points[i];
-      const clampedY = clampY(dim, entry.session.dimensionId, pt.y);
-      const safePt = clampedY === pt.y ? pt : { ...pt, y: clampedY };
-      let rgb;
-      if (entry.kind === "preview") {
-        if (entry.hasOverlap) {
-          rgb = pt.isCorner ? COLOR_PREVIEW_CORNER : COLOR_OVERLAP;
-        } else {
-          rgb = pt.isCorner ? COLOR_PREVIEW_CORNER : COLOR_PREVIEW;
-        }
-      } else {
-        rgb = pt.isCorner ? COLOR_HIGHLIGHT_CORNER : COLOR_HIGHLIGHT;
-      }
-      if (spawnMarker(player, dim, entry.session.dimensionId, safePt, rgb, lifetimeSec)) {
-        spawned++;
-      }
-    }
-
-    // Optional lightweight ActionBar preview status (never touches setTitle!)
+    // Non-conflicting ActionBar preview status (never touches setTitle!)
     if (entry.kind === "preview" && player.onScreenDisplay?.setActionBar) {
       try {
         const remSec = Math.max(0, Math.ceil((entry.expiresAtTick - nowTick) / 20));
         const chunks = entry.session.bounds?.chunkCount ?? 0;
         const msg =
           policy.defaultLanguage === "en_US"
-            ? `§b[Atlas Preview] §f${chunks} chunks §8| §e${remSec}s`
-            : `§b[Prévia Atlas] §f${chunks} chunks §8| §e${remSec}s`;
+            ? `§f[Atlas Preview] §b${chunks} ch §8| §e${remSec}s §8| §7Use Atlas to adjust/confirm`
+            : `§f[Prévia Atlas] §b${chunks} ch §8| §e${remSec}s §8| §7Use o Atlas p/ ajustar/confirmar`;
         player.onScreenDisplay.setActionBar(msg);
       } catch {
         // Ignore HUD errors
@@ -314,6 +395,20 @@ export function createDemarcation(deps = {}) {
     }
 
     return spawned;
+  }
+
+  function renderVisibleArea(entry, policy) {
+    const dim = getDimension(entry.dimensionId);
+    if (!dim) return 0;
+    const lifetimeSec = Math.max(0.55, (policy.particleIntervalTicks / 20) * 1.45);
+    return renderWireframe(
+      dim,
+      entry.dimensionId,
+      entry.segments,
+      lifetimeSec,
+      policy.maxParticlesPerRefresh,
+      null
+    );
   }
 
   function cleanupSession(playerId, kind, reason) {
@@ -345,7 +440,7 @@ export function createDemarcation(deps = {}) {
   }
 
   /**
-   * Start or replace a per-player pre-confirmation preview demarcation.
+   * Start or replace a pre-confirmation white overlay wireframe preview (visible to all players).
    * @param {any} player
    * @param {object} draft
    */
@@ -360,15 +455,17 @@ export function createDemarcation(deps = {}) {
         ? Math.min(2400, Math.floor(draft.ttlTicks))
         : policy.previewTtlTicks;
     const dim = getDimension(dimensionId);
-    const baseY =
+    const rawY =
       typeof draft.y === "number" && Number.isFinite(draft.y)
         ? draft.y
         : typeof player.location?.y === "number"
-          ? Math.floor(player.location.y) + 1
-          : 65;
-    const y = clampY(dim, dimensionId, baseY);
-    const maxPts = policy.maxParticlesPerRefresh;
-    const points = generatePerimeterPoints(draft.bounds, y, maxPts);
+          ? Math.floor(player.location.y)
+          : 64;
+    const { yBase, yTop } = computeYWindow(dim, dimensionId, rawY);
+    const segments = generateWireframeSegments(draft.bounds, yBase, yTop, {
+      maxSegmentLength: 64,
+      maxSegments: Math.max(12, Math.floor(policy.maxParticlesPerRefresh / 2)),
+    });
     const expiresAtTick = nowTick + ttl;
 
     const session = {
@@ -376,7 +473,8 @@ export function createDemarcation(deps = {}) {
       dimensionId,
       shape: draft.shape ?? "rect",
       bounds: draft.bounds,
-      y,
+      y: yBase,
+      yTop,
       ttlTicks: ttl,
       startedAtTick: nowTick,
       expiresAtTick,
@@ -388,13 +486,13 @@ export function createDemarcation(deps = {}) {
       kind: "preview",
       session,
       expiresAtTick,
-      points,
+      segments,
       hasOverlap: Boolean(draft.hasOverlap),
     });
     stateStore?.setPreview?.(playerId, session);
     stateStore?.clearHighlight?.(playerId);
 
-    // Emit immediate first frame so player sees bounds right away
+    // Emit immediate first frame so everyone sees the white lines right away
     const spawned = renderSession(playerId, sessions.get(playerId), nowTick, policy);
     totalParticlesSpawned += spawned;
     lastRefreshTick = nowTick;
@@ -436,7 +534,7 @@ export function createDemarcation(deps = {}) {
   }
 
   /**
-   * Temporarily highlight an existing active area's perimeter for a player.
+   * Temporarily highlight an existing active area's white overlay wireframe (visible to all players).
    * @param {any} player
    * @param {object} area
    * @param {number} [durationTicks=200]
@@ -448,13 +546,16 @@ export function createDemarcation(deps = {}) {
     const nowTick = resolveCurrentTick(system, localTickFallback);
     const dimensionId = area.dimensionId ?? player.dimension?.id ?? "minecraft:overworld";
     const dim = getDimension(dimensionId);
-    const rawY = typeof player.location?.y === "number" ? Math.floor(player.location.y) + 1 : 65;
-    const y = clampY(dim, dimensionId, rawY);
+    const rawY = typeof player.location?.y === "number" ? Math.floor(player.location.y) : 64;
+    const { yBase, yTop } = computeYWindow(dim, dimensionId, rawY);
     const ttl =
       typeof durationTicks === "number" && Number.isFinite(durationTicks) && durationTicks > 0
         ? Math.min(1200, Math.floor(durationTicks))
         : DEFAULT_HIGHLIGHT_TICKS;
-    const points = generatePerimeterPoints(area.bounds, y, policy.maxParticlesPerRefresh);
+    const segments = generateWireframeSegments(area.bounds, yBase, yTop, {
+      maxSegmentLength: 64,
+      maxSegments: Math.max(12, Math.floor(policy.maxParticlesPerRefresh / 2)),
+    });
     const expiresAtTick = nowTick + ttl;
 
     const session = {
@@ -462,12 +563,12 @@ export function createDemarcation(deps = {}) {
       areaId: area.id,
       dimensionId,
       bounds: area.bounds,
-      y,
+      y: yBase,
+      yTop,
       startedAtTick: nowTick,
       expiresAtTick,
     };
 
-    // If replacing a preview, clear preview state cleanly
     const prev = sessions.get(playerId);
     if (prev && prev.kind === "preview") {
       stateStore?.clearPreview?.(playerId);
@@ -478,7 +579,7 @@ export function createDemarcation(deps = {}) {
       kind: "highlight",
       session,
       expiresAtTick,
-      points,
+      segments,
       hasOverlap: false,
     });
     stateStore?.setHighlight?.(playerId, session);
@@ -491,7 +592,7 @@ export function createDemarcation(deps = {}) {
   }
 
   /**
-   * Stop an active highlight for a player.
+   * Stop an active temporary highlight for a player.
    * @param {string} playerId
    */
   function stopHighlight(playerId) {
@@ -505,11 +606,99 @@ export function createDemarcation(deps = {}) {
   }
 
   /**
-   * Refresh active demarcation sessions and expire stale ones.
-   * Zero work performed when `sessions.size === 0`.
+   * Persistently enable or disable white overlay wireframe lines for a specific area (all players).
+   * @param {object} area
+   * @param {boolean} visible
+   * @param {{ y?: number }} [options]
+   * @returns {boolean} True if area lines are now enabled.
+   */
+  function setAreaVisible(area, visible, options = {}) {
+    if (!area || typeof area.id !== "string" || !area.bounds) return false;
+    if (!visible) {
+      visibleAreas.delete(area.id);
+      stopIntervalIfIdle();
+      return false;
+    }
+
+    const policy = getPolicy();
+    const dimensionId = area.dimensionId ?? "minecraft:overworld";
+    const dim = getDimension(dimensionId);
+    const rawY =
+      typeof options.y === "number" && Number.isFinite(options.y)
+        ? Math.floor(options.y)
+        : 64;
+    const { yBase, yTop } = computeYWindow(dim, dimensionId, rawY);
+    const segments = generateWireframeSegments(area.bounds, yBase, yTop, {
+      maxSegmentLength: 64,
+      maxSegments: Math.max(12, Math.floor(policy.maxParticlesPerRefresh / 2)),
+    });
+
+    const entry = {
+      areaId: area.id,
+      dimensionId,
+      bounds: area.bounds,
+      yBase,
+      yTop,
+      segments,
+    };
+    visibleAreas.set(area.id, entry);
+
+    const spawned = renderVisibleArea(entry, policy);
+    totalParticlesSpawned += spawned;
+    lastRefreshTick = resolveCurrentTick(system, localTickFallback);
+    ensureInterval();
+    return true;
+  }
+
+  /**
+   * Toggle white overlay wireframe lines for a specific area (all players).
+   * @param {object} area
+   * @param {{ y?: number }} [options]
+   * @returns {boolean} New visibility state.
+   */
+  function toggleAreaVisible(area, options = {}) {
+    if (!area || typeof area.id !== "string") return false;
+    return setAreaVisible(area, !visibleAreas.has(area.id), options);
+  }
+
+  /**
+   * Enable or disable white overlay lines across all provided areas at once.
+   * @param {boolean} visible
+   * @param {ReadonlyArray<object>} [areas]
+   * @param {{ y?: number }} [options]
+   * @returns {number} Resulting count of visible areas.
+   */
+  function setAllAreasVisible(visible, areas = [], options = {}) {
+    if (!visible) {
+      visibleAreas.clear();
+      stopIntervalIfIdle();
+      return 0;
+    }
+    const list = Array.isArray(areas) ? areas : [];
+    for (const area of list) {
+      setAreaVisible(area, true, options);
+    }
+    return visibleAreas.size;
+  }
+
+  function isAreaVisible(areaId) {
+    return typeof areaId === "string" && visibleAreas.has(areaId);
+  }
+
+  function getVisibleAreaCount() {
+    return visibleAreas.size;
+  }
+
+  function getVisibleAreaIds() {
+    return [...visibleAreas.keys()];
+  }
+
+  /**
+   * Refresh active demarcation sessions and toggled area wireframes, expiring stale previews.
+   * Zero work performed when both `sessions` and `visibleAreas` are empty.
    */
   function tick() {
-    if (sessions.size === 0) {
+    if (sessions.size === 0 && visibleAreas.size === 0) {
       stopIntervalIfIdle();
       return { refreshed: 0, expired: 0, particlesSpawned: 0 };
     }
@@ -532,6 +721,16 @@ export function createDemarcation(deps = {}) {
       refreshed++;
     }
 
+    for (const [areaId, entry] of [...visibleAreas.entries()]) {
+      if (stateStore?.getArea && !stateStore.getArea(areaId)) {
+        visibleAreas.delete(areaId);
+        continue;
+      }
+      const spawned = renderVisibleArea(entry, policy);
+      particlesSpawned += spawned;
+      refreshed++;
+    }
+
     totalParticlesSpawned += particlesSpawned;
     lastRefreshTick = nowTick;
     stopIntervalIfIdle();
@@ -539,12 +738,14 @@ export function createDemarcation(deps = {}) {
   }
 
   function getActiveSessionCount() {
-    return sessions.size;
+    return sessions.size + visibleAreas.size;
   }
 
   function getMetrics() {
     return Object.freeze({
-      activeSessions: sessions.size,
+      activeSessions: sessions.size + visibleAreas.size,
+      previewSessions: sessions.size,
+      visibleAreas: visibleAreas.size,
       intervalActive: intervalHandle !== null,
       primaryParticleBroken,
       totalParticlesSpawned,
@@ -559,6 +760,7 @@ export function createDemarcation(deps = {}) {
       if (entry.kind === "preview") stateStore?.clearPreview?.(playerId);
       if (entry.kind === "highlight") stateStore?.clearHighlight?.(playerId);
     }
+    visibleAreas.clear();
     stopIntervalIfIdle();
     for (const unsub of unsubscribers) {
       try {
@@ -596,7 +798,6 @@ export function createDemarcation(deps = {}) {
         TOPICS.PREVIEW_CANCELLED,
         (env) => {
           const p = env.payload ?? {};
-          // Avoid re-publishing loop when already emitted by cleanupSession
           const entry = sessions.get(p.playerId);
           if (entry && entry.kind === "preview") {
             sessions.delete(p.playerId);
@@ -633,6 +834,10 @@ export function createDemarcation(deps = {}) {
         TOPICS.AREA_REMOVED,
         (env) => {
           const p = env.payload ?? {};
+          if (p.areaId && visibleAreas.has(p.areaId)) {
+            visibleAreas.delete(p.areaId);
+            stopIntervalIfIdle();
+          }
           for (const [pid, entry] of [...sessions.entries()]) {
             if (entry.kind === "highlight" && entry.session.areaId === p.areaId) {
               cleanupSession(pid, "highlight", "area_removed");
@@ -645,11 +850,13 @@ export function createDemarcation(deps = {}) {
         TOPICS.ADMIN_PURGE_ALL_COMPLETED,
         (env) => {
           if (env?.payload?.ok !== true) return;
+          visibleAreas.clear();
           for (const [pid, entry] of [...sessions.entries()]) {
             if (entry.kind === "highlight") {
               cleanupSession(pid, "highlight", "purge_all");
             }
           }
+          stopIntervalIfIdle();
         },
         { ownerModule: "visual/demarcation" }
       ),
@@ -680,6 +887,12 @@ export function createDemarcation(deps = {}) {
     stopPreview,
     startHighlight,
     stopHighlight,
+    setAreaVisible,
+    toggleAreaVisible,
+    setAllAreasVisible,
+    isAreaVisible,
+    getVisibleAreaCount,
+    getVisibleAreaIds,
     tick,
     getActiveSessionCount,
     getMetrics,

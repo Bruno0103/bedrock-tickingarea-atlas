@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Replaced dot-particle demarcation with **pure-white 3D wireframe overlay lines** (`ta:border_line`, `ta:border_line_flat`, `ta:border_line_vertical`) using custom material `ta_border_line_overlay` (`DisableDepthTest`, `DisableDepthWrite`, `DisableCulling`, `depthFunc: "Always"`) and a solid 4×4 white texture (`textures/particle/ta_line_white.png`), visible to **all players** in the dimension via `dimension.spawnParticle`.
+- Replaced temporary 10-second per-player highlight with **persistent menu toggles** (global `Area Lines: ON/OFF` in the main menu and per-area `Enable/Disable White Lines` in Area Details), keeping zero idle intervals when disabled.
+
 ### Added
+- **Hide Menu & Inspect Lines** button during area creation (`preview.btn.hide_menu` / `shift.btn.hide_menu`) so players can close the UI, walk around, and inspect the white wireframe lines before confirming. Reopening the Atlas or `/ta:atlas` resumes directly at the active Preview screen.
+- **Shift Selection** sub-menu (`runShiftSelectionFlow`) with `North / South / East / West` chunk nudging, step cycling (`1 / 2 / 4` chunks), recenter on player, reset offset, and live wireframe updates.
+- Deterministic pure geometry helpers `shiftChunkBounds()` and `generateWireframeSegments()` in `core/geometry.js`.
+
+### Added (v1.0.0 baseline)
 - Project scaffolding for Minecraft: Bedrock Edition **26.70** / BDS **1.26.70.3** (`packs/BP/manifest.json`, `packs/RP/manifest.json`, `package.json`, `LICENSE`, `.gitignore`).
 - Deep code and architecture analysis of 6 CurseForge 26.70 minimap reference addons (`docs/MINIMAP_REFERENCE_ANALYSIS.md`).
 - Transparent achievement compatibility and BDS compliance guide (`docs/ACHIEVEMENTS_MCPE_242529.md`).
