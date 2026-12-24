@@ -50,7 +50,7 @@ Porém, desde o Bedrock **26.50** (mantido na **26.70**), a Mojang classificou n
 
 ## Instalação (BDS / Mundo)
 
-1. Baixe `bedrock-tickingarea-atlas-v1.1.0.mcaddon` na página de **Releases** (ou gere localmente com `npm run build:strict`).
+1. Baixe `bedrock-tickingarea-atlas-v1.1.1.mcaddon` na página de **Releases** (ou gere localmente com `npm run build:strict`).
 2. **Em um cliente Bedrock:** abra o arquivo `.mcaddon` para importar automaticamente o Behavior Pack (`BP`) e o Resource Pack (`RP`).
 3. **Em um BDS (Samsung Galaxy A03s / Termux / Linux):**
    - Extraia os packs `BP` em `behavior_packs/` e `RP` em `resource_packs/`.

@@ -68,7 +68,7 @@ test("T1-05-01: Preview emits pure-white overlay wireframe lines on dimension vi
   }
 });
 
-test("T1-05-02: Graceful fallback to minecraft:colored_flame_particle when custom line particles fail", async () => {
+test("T1-05-02: Graceful fallback to white minecraft:colored_flame_particle only for failing custom line particle", async () => {
   const sim = await bootFreshAddon({ enablePlayerSpawnParticle: false });
   try {
     sim.setFailCustomParticleEffect("ta:border_line");
@@ -87,10 +87,24 @@ test("T1-05-02: Graceful fallback to minecraft:colored_flame_particle when custo
           particles.every((p) => p.scope === "dimension"),
           "Dimension scope must be used so all players remain able to see the demarcation"
         );
+        // Apenas o efeito quebrado (ta:border_line) cai para o fallback branco;
+        // ta:border_line_vertical e ta:border_line_flat válidos continuam sendo emitidos.
         assert.ok(
-          particles.every((p) => p.effectName === "minecraft:colored_flame_particle"),
-          "When custom line particles fail, demarcation must fall back to minecraft:colored_flame_particle"
+          particles.every((p) => p.effectName !== "ta:border_line"),
+          "O efeito quebrado ta:border_line não deve ser emitido com sucesso no log"
         );
+        const fallbacks = particles.filter((p) => p.effectName === "minecraft:colored_flame_particle");
+        assert.ok(
+          fallbacks.length > 0,
+          "Quando ta:border_line falha, o fallback minecraft:colored_flame_particle deve ser emitido"
+        );
+        for (const p of fallbacks) {
+          assert.deepStrictEqual(
+            extractParticleRgb(p),
+            { red: 1.0, green: 1.0, blue: 1.0 },
+            "Toda partícula fallback deve receber cor branca via setColorRGB"
+          );
+        }
       },
     });
   } finally {

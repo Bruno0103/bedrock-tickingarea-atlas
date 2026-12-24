@@ -59,9 +59,7 @@ describe("visual/demarcation", () => {
     assert.ok(spawned1.some((p) => p.effectName === LINE_FLAT_PARTICLE_ID));
     assert.ok(spawned1.some((p) => p.effectName === LINE_VERTICAL_PARTICLE_ID));
     for (const p of spawned1) {
-      assert.strictEqual(p.molangVars?.["variable.color.r"], 1.0);
-      assert.strictEqual(p.molangVars?.["variable.color.g"], 1.0);
-      assert.strictEqual(p.molangVars?.["variable.color.b"], 1.0);
+      assert.deepStrictEqual(p.molangVars?.["variable.color"], { red: 1.0, green: 1.0, blue: 1.0 });
     }
 
     // Auto-expire clears interval back to zero
@@ -104,6 +102,81 @@ describe("visual/demarcation", () => {
     assert.ok(spawned.every((p) => p.effectName === FALLBACK_PARTICLE_ID));
     assert.ok(spawned.every((p) => p.playerId === null));
     assert.ok(spawned.every((p) => p.location.x < 16 || p.location.x > 31.99));
+    // Toda partícula fallback deve receber variable.color branco para não ficar preta/escura.
+    assert.ok(
+      spawned.every(
+        (p) =>
+          p.molangVars?.["variable.color"]?.red === 1.0 &&
+          p.molangVars?.["variable.color"]?.green === 1.0 &&
+          p.molangVars?.["variable.color"]?.blue === 1.0
+      )
+    );
+    demarcation.dispose();
+  });
+
+  it("ignores transient unloaded-chunk errors without activating fallback or marking primary broken", () => {
+    const store = createStateStore({ world });
+    const baseDim = world.getDimension("minecraft:overworld");
+    const wrappedDim = {
+      ...baseDim,
+      spawnParticle(id, loc, molang) {
+        if (LINE_IDS.has(id)) {
+          throw Object.assign(new Error("Chunk is unloaded"), {
+            name: "LocationInUnloadedChunkError",
+          });
+        }
+        return baseDim.spawnParticle(id, loc, molang);
+      },
+      isChunkLoaded: () => true,
+    };
+    const wrappedWorld = {
+      ...world,
+      getDimension: (dimId) => (dimId === "minecraft:overworld" ? wrappedDim : world.getDimension(dimId)),
+    };
+    const demarcation = createDemarcation({
+      world: wrappedWorld,
+      system,
+      stateStore: store,
+      MolangVariableMap,
+    });
+    const player = createMockPlayer({ id: "p_unloaded", name: "Alex", location: { x: 8, y: 64, z: 8 } });
+    const bounds = normalizeRectBounds({ x: 0, z: 0 }, { x: 15, z: 15 });
+
+    demarcation.startPreview(player, { dimensionId: "minecraft:overworld", bounds, ttlTicks: 40 });
+    const metrics = demarcation.getMetrics();
+    assert.strictEqual(metrics.primaryParticleBroken, false);
+    assert.strictEqual(getSpawnedParticles().length, 0);
+    assert.ok(getSpawnedParticles().every((p) => p.effectName !== FALLBACK_PARTICLE_ID));
+    demarcation.dispose();
+  });
+
+  it("reuses cached MolangVariableMap instances across tick refreshes", () => {
+    let constructions = 0;
+    class CountingMolangMap extends MolangVariableMap {
+      constructor() {
+        super();
+        constructions++;
+      }
+    }
+
+    const store = createStateStore({ world });
+    const demarcation = createDemarcation({
+      world,
+      system,
+      stateStore: store,
+      MolangVariableMap: CountingMolangMap,
+    });
+    const player = createMockPlayer({ id: "p_cache", name: "Steve", location: { x: 8, y: 64, z: 8 } });
+    const bounds = normalizeRectBounds({ x: 0, z: 0 }, { x: 15, z: 15 });
+
+    demarcation.startPreview(player, { dimensionId: "minecraft:overworld", bounds, ttlTicks: 200 });
+    const afterFirstFrame = constructions;
+    assert.ok(afterFirstFrame > 0);
+
+    // Dois ciclos subsequentes devem reaproveitar os mapas em cache sem novas alocações.
+    demarcation.tick();
+    demarcation.tick();
+    assert.strictEqual(constructions, afterFirstFrame);
     demarcation.dispose();
   });
 

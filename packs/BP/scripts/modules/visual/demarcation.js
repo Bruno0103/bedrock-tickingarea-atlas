@@ -1,15 +1,28 @@
 /**
  * @module visual/demarcation
- * Zero-entity white overlay wireframe line rendering for pre-confirmation previews
- * and toggleable active ticking areas visible to **all players** in the dimension.
+ * Renderização de linhas wireframe brancas sobrepostas (zero entidades) para prévias
+ * antes da confirmação e áreas ativas alternáveis, visíveis a **todos os jogadores**
+ * na dimensão.
  *
- * Uses custom RP material `ta_border_line_overlay` (`DisableDepthTest`, `DisableDepthWrite`,
- * `DisableCulling`, `depthFunc: "Always"`) with solid pure-white 4x4 texture
- * (`textures/particle/ta_line_white`) via `ta:border_line`, `ta:border_line_flat`, and
- * `ta:border_line_vertical` emitted on `dimension.spawnParticle(...)`.
+ * Usa o material customizado `ta_border_line_overlay` no RP (`DisableDepthTest`,
+ * `DisableDepthWrite`, `DisableCulling`, `Blending`, `depthFunc: "Always"`) com a
+ * textura branca sólida 4x4 (`textures/particle/ta_line_white`) através das partículas
+ * `ta:border_line`, `ta:border_line_flat` e `ta:border_line_vertical` emitidas via
+ * `dimension.spawnParticle(...)`.
  *
- * Falls back cleanly to `minecraft:colored_flame_particle` if custom particles fail.
- * Maintains **zero idle intervals** when no previews, highlights, or toggled areas are active.
+ * Correções e otimizações da v1.1.1:
+ * - Cor branca definida via `MolangVariableMap.setColorRGB("variable.color", ...)`,
+ *   criando corretamente a struct `.r/.g/.b` exigida pelo Molang do Bedrock.
+ * - Fallback `minecraft:colored_flame_particle` sempre recebe um `MolangVariableMap`
+ *   branco cacheado, evitando chamas escuras/pretas (cor zero).
+ * - Erros transitórios de chunk não carregado ou limites do mundo apenas pulam a
+ *   partícula, sem ativar fallback nem desativar permanentemente as linhas.
+ * - Outros erros só desativam as partículas primárias após 3 falhas consecutivas.
+ * - Cache de `MolangVariableMap` por segmento/entrada para evitar alocações repetidas.
+ * - Intervalo mínimo de refresh de 20 ticks, orçamento global de 96 partículas por
+ *   refresh com rotação round-robin entre áreas visíveis e culling horizontal de
+ *   160 blocos para reduzir carga no Watchdog.
+ * - Mantém **zero intervalos ativos** quando não há prévias, destaques ou áreas visíveis.
  */
 
 import { generateWireframeSegments } from "../core/geometry.js";
@@ -25,7 +38,56 @@ export const DEFAULT_WIREFRAME_HEIGHT = 16;
 export const LINE_HALF_THICKNESS = 0.045;
 export const VERTICAL_HALF_THICKNESS = 0.055;
 
+/** Intervalo mínimo (em ticks) entre refreshes de partículas para evitar lentidão no Watchdog. */
+export const MIN_REFRESH_TICKS = 20;
+/** Limite global máximo de partículas emitidas por ciclo de `tick()` somando sessões e áreas. */
+export const GLOBAL_PARTICLE_BUDGET = 96;
+/** Distância horizontal máxima (em blocos) entre algum jogador e a área para renderizá-la. */
+export const AREA_CULL_DISTANCE = 160;
+/** Número de falhas consecutivas não-espaciais antes de desativar permanentemente o primário. */
+const MAX_CONSECUTIVE_PRIMARY_FAILURES = 3;
+
 const COLOR_WHITE = Object.freeze({ red: 1.0, green: 1.0, blue: 1.0 });
+
+/**
+ * Identifica erros espaciais transitórios (chunk descarregado ou fora dos limites do mundo).
+ * Esses erros nunca devem ativar fallback nem marcar as partículas primárias como quebradas,
+ * pois o ponto médio do segmento pode cair em um chunk vizinho ainda não carregado.
+ * @param {unknown} err
+ * @returns {boolean}
+ */
+function isTransientLocationError(err) {
+  const name = typeof err?.name === "string" ? err.name : "";
+  const message = typeof err?.message === "string" ? err.message : String(err ?? "");
+  const text = `${name} ${message}`.toLowerCase();
+  return (
+    text.includes("locationinunloadedchunk") ||
+    text.includes("locationoutofworldboundaries") ||
+    text.includes("unloaded") ||
+    text.includes("boundar") ||
+    text.includes("out of")
+  );
+}
+
+/**
+ * Calcula a distância horizontal mínima (em blocos, métrica Euclidiana no plano XZ)
+ * entre um ponto `(x, z)` e o retângulo alinhado aos eixos definido por `bounds` (em chunks).
+ * Retorna 0 caso o ponto esteja dentro do retângulo da área.
+ * @param {number} px
+ * @param {number} pz
+ * @param {{ minCx: number, maxCx: number, minCz: number, maxCz: number }} bounds
+ * @returns {number}
+ */
+function horizontalDistanceToBounds(px, pz, bounds) {
+  const minX = bounds.minCx * 16;
+  const maxX = (bounds.maxCx + 1) * 16;
+  const minZ = bounds.minCz * 16;
+  const maxZ = (bounds.maxCz + 1) * 16;
+
+  const dx = px < minX ? minX - px : px > maxX ? px - maxX : 0;
+  const dz = pz < minZ ? minZ - pz : pz > maxZ ? pz - maxZ : 0;
+  return Math.hypot(dx, dz);
+}
 
 function ensureTopic(pubsub, topic) {
   if (!pubsub) return;
@@ -98,9 +160,9 @@ export function createDemarcation(deps = {}) {
 
   /** @type {Map<string, any>} Live player refs keyed by playerId (purged on stop/leave) */
   const playerRefs = new Map();
-  /** @type {Map<string, { kind: "preview"|"highlight", session: any, expiresAtTick: number, segments: Array<any>, hasOverlap: boolean }>} */
+  /** @type {Map<string, { kind: "preview"|"highlight", session: any, expiresAtTick: number, segments: Array<any>, hasOverlap: boolean, molangCache: Map<number, { line?: any, flat?: any, vertical?: any }>, molangLifetime: number }>} */
   const sessions = new Map();
-  /** @type {Map<string, { areaId: string, dimensionId: string, bounds: any, yBase: number, yTop: number, segments: Array<any> }>} Persistent toggleable white lines visible to all players */
+  /** @type {Map<string, { areaId: string, dimensionId: string, bounds: any, yBase: number, yTop: number, segments: Array<any>, molangCache: Map<number, { line?: any, flat?: any, vertical?: any }>, molangLifetime: number }>} Persistent toggleable white lines visible to all players */
   const visibleAreas = new Map();
 
   let intervalHandle = null;
@@ -108,15 +170,24 @@ export function createDemarcation(deps = {}) {
   let localTickFallback = 0;
   let lastRefreshTick = -9999;
   let primaryParticleBroken = false;
+  /** Contador de falhas consecutivas não-espaciais do efeito primário. */
+  let consecutivePrimaryFailures = 0;
+  /** Índice rotativo para distribuir o orçamento global de forma justa entre `visibleAreas`. */
+  let areaRotationOffset = 0;
+  /** `MolangVariableMap` único reutilizado para o fallback colorido (`colored_flame_particle`). */
+  let cachedFallbackMolang = null;
+  let fallbackMolangInitialized = false;
   let totalParticlesSpawned = 0;
   /** @type {Array<() => void>} */
   const unsubscribers = [];
 
   function getPolicy() {
     const p = stateStore?.getPolicy?.() ?? {};
+    const rawInterval = typeof p.particleIntervalTicks === "number" ? p.particleIntervalTicks : MIN_REFRESH_TICKS;
     return {
       previewTtlTicks: typeof p.previewTtlTicks === "number" ? Math.max(20, p.previewTtlTicks) : 600,
-      particleIntervalTicks: typeof p.particleIntervalTicks === "number" ? Math.max(4, p.particleIntervalTicks) : 10,
+      // Impõe piso mínimo de 20 ticks para evitar sobrecarga contínua no Watchdog.
+      particleIntervalTicks: Math.max(MIN_REFRESH_TICKS, rawInterval),
       maxParticlesPerRefresh: typeof p.maxParticlesPerRefresh === "number" ? Math.max(1, Math.min(64, p.maxParticlesPerRefresh)) : 48,
       defaultLanguage: p.defaultLanguage === "en_US" ? "en_US" : "pt_BR",
     };
@@ -149,10 +220,39 @@ export function createDemarcation(deps = {}) {
     }
   }
 
+  /**
+   * Define a cor branca como struct RGB Molang (`variable.color` com `.r/.g/.b`).
+   * No Bedrock, usar `setFloat("variable.color.r", ...)` gera erro de membro inexistente;
+   * apenas `setColorRGB("variable.color", { red, green, blue })` cria o tipo esperado.
+   */
   function setWhiteColor(m) {
-    m.setFloat("variable.color.r", COLOR_WHITE.red);
-    m.setFloat("variable.color.g", COLOR_WHITE.green);
-    m.setFloat("variable.color.b", COLOR_WHITE.blue);
+    if (!m || typeof m.setColorRGB !== "function") return;
+    try {
+      m.setColorRGB("variable.color", COLOR_WHITE);
+    } catch {
+      // Se o runtime rejeitar setColorRGB, ignora sem abortar a criação das demais variáveis.
+    }
+  }
+
+  /**
+   * Retorna (criando uma única vez) o `MolangVariableMap` branco usado no fallback
+   * `minecraft:colored_flame_particle`, garantindo que a chama não fique preta/escura.
+   */
+  function buildFallbackMolang() {
+    if (fallbackMolangInitialized) return cachedFallbackMolang;
+    fallbackMolangInitialized = true;
+    if (!MolangCtor) {
+      cachedFallbackMolang = undefined;
+      return cachedFallbackMolang;
+    }
+    try {
+      const m = new MolangCtor();
+      setWhiteColor(m);
+      cachedFallbackMolang = m;
+    } catch {
+      cachedFallbackMolang = undefined;
+    }
+    return cachedFallbackMolang;
   }
 
   function buildLineMolang(seg, lifetimeSec) {
@@ -212,6 +312,39 @@ export function createDemarcation(deps = {}) {
     }
   }
 
+  /**
+   * Obtém (ou constrói e armazena em cache) o `MolangVariableMap` de um segmento.
+   * Como geometria e cor são constantes por entrada, reutilizamos o mesmo mapa entre
+   * ciclos de `tick()` e só reconstruímos se `lifetimeSec` mudar.
+   * @param {{ molangCache: Map<number, { line?: any, flat?: any, vertical?: any }>, molangLifetime: number }} entry
+   * @param {number} segIndex
+   * @param {any} seg
+   * @param {"line"|"flat"|"vertical"} variant
+   * @param {number} lifetimeSec
+   */
+  function getCachedSegmentMolang(entry, segIndex, seg, variant, lifetimeSec) {
+    if (!MolangCtor) return undefined;
+    if (entry.molangLifetime !== lifetimeSec) {
+      entry.molangCache.clear();
+      entry.molangLifetime = lifetimeSec;
+    }
+    let slot = entry.molangCache.get(segIndex);
+    if (!slot) {
+      slot = {};
+      entry.molangCache.set(segIndex, slot);
+    }
+    if (variant in slot) return slot[variant];
+
+    const built =
+      variant === "vertical"
+        ? buildVerticalMolang(seg, lifetimeSec)
+        : variant === "flat"
+          ? buildFlatMolang(seg, lifetimeSec)
+          : buildLineMolang(seg, lifetimeSec);
+    slot[variant] = built;
+    return built;
+  }
+
   function stopIntervalIfIdle() {
     if (sessions.size > 0 || visibleAreas.size > 0) return;
     if (intervalHandle !== null && system && typeof system.clearRun === "function") {
@@ -253,31 +386,60 @@ export function createDemarcation(deps = {}) {
     }
   }
 
+  /**
+   * Emite uma partícula na dimensão (visível a todos os jogadores) com fallback seguro.
+   * - Erros espaciais transitórios (chunk não carregado / fora do mundo) apenas ignoram
+   *   esta emissão sem acionar fallback nem marcar as linhas como quebradas.
+   * - Outros erros disparam fallback colorido (branco) para esta partícula e só marcam
+   *   `primaryParticleBroken = true` após `MAX_CONSECUTIVE_PRIMARY_FAILURES` falhas seguidas.
+   */
   function emitOneParticle(dimension, fallbackPlayer, particleId, loc, molang) {
     const usePrimary = !primaryParticleBroken;
     const effectiveId = usePrimary ? particleId : FALLBACK_PARTICLE_ID;
+    const fallbackMolang = buildFallbackMolang();
+    const effectiveMolang = usePrimary ? molang : fallbackMolang;
 
-    // Emit on dimension FIRST so white overlay lines are visible to ALL players!
+    const recordPrimaryFailure = (context, err) => {
+      consecutivePrimaryFailures++;
+      if (consecutivePrimaryFailures >= MAX_CONSECUTIVE_PRIMARY_FAILURES && !primaryParticleBroken) {
+        primaryParticleBroken = true;
+        logger?.warn?.("visual/demarcation", context, {
+          particleId,
+          consecutiveFailures: consecutivePrimaryFailures,
+          error: String(err?.message ?? err),
+        });
+      }
+    };
+
+    // Emite na dimensão primeiro para que as linhas brancas sejam visíveis a TODOS os jogadores!
     if (typeof dimension.spawnParticle === "function") {
       try {
-        if (molang !== undefined && usePrimary) {
-          dimension.spawnParticle(effectiveId, loc, molang);
+        if (effectiveMolang !== undefined) {
+          dimension.spawnParticle(effectiveId, loc, effectiveMolang);
         } else {
           dimension.spawnParticle(effectiveId, loc);
         }
+        if (usePrimary) consecutivePrimaryFailures = 0;
         return true;
       } catch (err) {
+        // Chunk não carregado ou fora dos limites: apenas pula, sem degradar para fallback.
+        if (isTransientLocationError(err)) {
+          return false;
+        }
         if (usePrimary) {
-          primaryParticleBroken = true;
-          logger?.warn?.("visual/demarcation", "Primary line particle failed; switching to fallback", {
-            particleId,
-            error: String(err?.message ?? err),
-          });
+          recordPrimaryFailure(
+            "Primary line particle failed repeatedly; switching to fallback",
+            err
+          );
           try {
-            dimension.spawnParticle(FALLBACK_PARTICLE_ID, loc);
+            if (fallbackMolang !== undefined) {
+              dimension.spawnParticle(FALLBACK_PARTICLE_ID, loc, fallbackMolang);
+            } else {
+              dimension.spawnParticle(FALLBACK_PARTICLE_ID, loc);
+            }
             return true;
           } catch {
-            // fall through to player fallback
+            // Tenta caminho alternativo via player abaixo.
           }
         }
       }
@@ -285,21 +447,30 @@ export function createDemarcation(deps = {}) {
 
     if (fallbackPlayer && typeof fallbackPlayer.spawnParticle === "function") {
       try {
-        if (molang !== undefined && !primaryParticleBroken) {
+        if (usePrimary && molang !== undefined) {
           fallbackPlayer.spawnParticle(particleId, loc, molang);
+          consecutivePrimaryFailures = 0;
+        } else if (fallbackMolang !== undefined) {
+          fallbackPlayer.spawnParticle(FALLBACK_PARTICLE_ID, loc, fallbackMolang);
         } else {
           fallbackPlayer.spawnParticle(FALLBACK_PARTICLE_ID, loc);
         }
         return true;
       } catch (err) {
-        if (!primaryParticleBroken) {
-          primaryParticleBroken = true;
-          logger?.warn?.("visual/demarcation", "Player fallback line particle failed; switching to fallback", {
-            particleId,
-            error: String(err?.message ?? err),
-          });
+        if (isTransientLocationError(err)) {
+          return false;
+        }
+        if (usePrimary) {
+          recordPrimaryFailure(
+            "Player fallback line particle failed repeatedly; switching to fallback",
+            err
+          );
           try {
-            fallbackPlayer.spawnParticle(FALLBACK_PARTICLE_ID, loc);
+            if (fallbackMolang !== undefined) {
+              fallbackPlayer.spawnParticle(FALLBACK_PARTICLE_ID, loc, fallbackMolang);
+            } else {
+              fallbackPlayer.spawnParticle(FALLBACK_PARTICLE_ID, loc);
+            }
             return true;
           } catch {
             return false;
@@ -312,8 +483,9 @@ export function createDemarcation(deps = {}) {
     return false;
   }
 
-  function renderWireframe(dimension, dimensionId, segments, lifetimeSec, maxParticles, fallbackPlayer = null) {
-    if (!dimension || !Array.isArray(segments) || segments.length === 0) return 0;
+  function renderWireframe(entry, dimension, dimensionId, lifetimeSec, maxParticles, fallbackPlayer = null) {
+    const segments = entry?.segments;
+    if (!dimension || !Array.isArray(segments) || segments.length === 0 || maxParticles <= 0) return 0;
     let spawned = 0;
 
     for (let i = 0; i < segments.length && spawned < maxParticles; i++) {
@@ -325,21 +497,21 @@ export function createDemarcation(deps = {}) {
       if (!isChunkLoadedSafe(dimension, checkLoc)) continue;
 
       if (seg.kind === "pillar") {
-        const molang = buildVerticalMolang(seg, lifetimeSec);
+        const molang = getCachedSegmentMolang(entry, i, seg, "vertical", lifetimeSec);
         if (emitOneParticle(dimension, fallbackPlayer, LINE_VERTICAL_PARTICLE_ID, loc, molang)) {
           spawned++;
         }
         continue;
       }
 
-      // Horizontal edge: vertical ribbon (side views) + flat XZ ribbon (top/bottom views)
-      const lineMolang = buildLineMolang(seg, lifetimeSec);
+      // Borda horizontal: fita vertical (visão lateral) + fita plana XZ (visão superior/inferior)
+      const lineMolang = getCachedSegmentMolang(entry, i, seg, "line", lifetimeSec);
       if (emitOneParticle(dimension, fallbackPlayer, LINE_PARTICLE_ID, loc, lineMolang)) {
         spawned++;
       }
 
       if (spawned < maxParticles && !primaryParticleBroken) {
-        const flatMolang = buildFlatMolang(seg, lifetimeSec);
+        const flatMolang = getCachedSegmentMolang(entry, i, seg, "flat", lifetimeSec);
         if (emitOneParticle(dimension, fallbackPlayer, LINE_FLAT_PARTICLE_ID, loc, flatMolang)) {
           spawned++;
         }
@@ -347,6 +519,52 @@ export function createDemarcation(deps = {}) {
     }
 
     return spawned;
+  }
+
+  /**
+   * Agrupa posições dos jogadores online por dimensão uma única vez por ciclo de `tick()`.
+   * Retorna `null` se `world.getAllPlayers` não existir ou não houver jogadores online
+   * (nesse caso o culling por distância não é aplicado, preservando compatibilidade em testes).
+   * @returns {Map<string, Array<{ x: number, z: number }>> | null}
+   */
+  function collectPlayerPositionsByDimension() {
+    if (!world || typeof world.getAllPlayers !== "function") return null;
+    try {
+      const players = world.getAllPlayers();
+      if (!Array.isArray(players) || players.length === 0) return null;
+      const byDim = new Map();
+      for (const p of players) {
+        if (!isPlayerValid(p)) continue;
+        const dimId = p.dimension?.id ?? "minecraft:overworld";
+        const loc = p.location;
+        if (!loc || typeof loc.x !== "number" || typeof loc.z !== "number") continue;
+        let list = byDim.get(dimId);
+        if (!list) {
+          list = [];
+          byDim.set(dimId, list);
+        }
+        list.push({ x: loc.x, z: loc.z });
+      }
+      return byDim.size > 0 ? byDim : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Verifica se há algum jogador na mesma dimensão a até `AREA_CULL_DISTANCE` blocos da área.
+   */
+  function isAreaNearAnyPlayer(entry, playersByDim) {
+    if (!playersByDim) return true;
+    const positions = playersByDim.get(entry.dimensionId);
+    if (!positions || positions.length === 0) return false;
+    for (let i = 0; i < positions.length; i++) {
+      const pos = positions[i];
+      if (horizontalDistanceToBounds(pos.x, pos.z, entry.bounds) <= AREA_CULL_DISTANCE) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function computeYWindow(dim, dimensionId, rawY) {
@@ -359,7 +577,7 @@ export function createDemarcation(deps = {}) {
     };
   }
 
-  function renderSession(playerId, entry, nowTick, policy) {
+  function renderSession(playerId, entry, nowTick, policy, budget = policy.maxParticlesPerRefresh) {
     const player = resolvePlayer(playerId);
     if (!player) {
       cleanupSession(playerId, entry.kind, "player_left");
@@ -370,12 +588,13 @@ export function createDemarcation(deps = {}) {
     if (!dim) return 0;
 
     const lifetimeSec = Math.max(0.55, (policy.particleIntervalTicks / 20) * 1.45);
+    const effectiveMax = Math.min(policy.maxParticlesPerRefresh, budget);
     const spawned = renderWireframe(
+      entry,
       dim,
       entry.session.dimensionId,
-      entry.segments,
       lifetimeSec,
-      policy.maxParticlesPerRefresh,
+      effectiveMax,
       player
     );
 
@@ -397,16 +616,17 @@ export function createDemarcation(deps = {}) {
     return spawned;
   }
 
-  function renderVisibleArea(entry, policy) {
+  function renderVisibleArea(entry, policy, budget = policy.maxParticlesPerRefresh) {
     const dim = getDimension(entry.dimensionId);
     if (!dim) return 0;
     const lifetimeSec = Math.max(0.55, (policy.particleIntervalTicks / 20) * 1.45);
+    const effectiveMax = Math.min(policy.maxParticlesPerRefresh, budget);
     return renderWireframe(
+      entry,
       dim,
       entry.dimensionId,
-      entry.segments,
       lifetimeSec,
-      policy.maxParticlesPerRefresh,
+      effectiveMax,
       null
     );
   }
@@ -488,6 +708,8 @@ export function createDemarcation(deps = {}) {
       expiresAtTick,
       segments,
       hasOverlap: Boolean(draft.hasOverlap),
+      molangCache: new Map(),
+      molangLifetime: 0,
     });
     stateStore?.setPreview?.(playerId, session);
     stateStore?.clearHighlight?.(playerId);
@@ -581,6 +803,8 @@ export function createDemarcation(deps = {}) {
       expiresAtTick,
       segments,
       hasOverlap: false,
+      molangCache: new Map(),
+      molangLifetime: 0,
     });
     stateStore?.setHighlight?.(playerId, session);
 
@@ -640,6 +864,8 @@ export function createDemarcation(deps = {}) {
       yBase,
       yTop,
       segments,
+      molangCache: new Map(),
+      molangLifetime: 0,
     };
     visibleAreas.set(area.id, entry);
 
@@ -694,21 +920,24 @@ export function createDemarcation(deps = {}) {
   }
 
   /**
-   * Refresh active demarcation sessions and toggled area wireframes, expiring stale previews.
-   * Zero work performed when both `sessions` and `visibleAreas` are empty.
+   * Atualiza sessões ativas de demarcação e áreas visíveis, expirando prévias vencidas.
+   * Aplica orçamento global (`GLOBAL_PARTICLE_BUDGET`), rotação round-robin entre áreas
+   * visíveis e culling horizontal por distância (`AREA_CULL_DISTANCE`).
+   * Zero trabalho executado quando `sessions` e `visibleAreas` estão vazios.
    */
   function tick() {
     if (sessions.size === 0 && visibleAreas.size === 0) {
       stopIntervalIfIdle();
       return { refreshed: 0, expired: 0, particlesSpawned: 0 };
     }
-    localTickFallback += Math.max(1, intervalPeriod || 10);
+    localTickFallback += Math.max(1, intervalPeriod || MIN_REFRESH_TICKS);
     const nowTick = resolveCurrentTick(system, localTickFallback);
     const policy = getPolicy();
 
     let refreshed = 0;
     let expired = 0;
     let particlesSpawned = 0;
+    let remainingBudget = GLOBAL_PARTICLE_BUDGET;
 
     for (const [playerId, entry] of [...sessions.entries()]) {
       if (nowTick >= entry.expiresAtTick) {
@@ -716,19 +945,38 @@ export function createDemarcation(deps = {}) {
         expired++;
         continue;
       }
-      const spawned = renderSession(playerId, entry, nowTick, policy);
+      if (remainingBudget <= 0) break;
+      const spawned = renderSession(playerId, entry, nowTick, policy, remainingBudget);
       particlesSpawned += spawned;
+      remainingBudget -= spawned;
       refreshed++;
     }
 
-    for (const [areaId, entry] of [...visibleAreas.entries()]) {
-      if (stateStore?.getArea && !stateStore.getArea(areaId)) {
-        visibleAreas.delete(areaId);
-        continue;
+    if (visibleAreas.size > 0 && remainingBudget > 0) {
+      const playersByDim = collectPlayerPositionsByDimension();
+      const entries = [...visibleAreas.entries()];
+      const count = entries.length;
+      const startIdx = count > 0 ? areaRotationOffset % count : 0;
+
+      // Rotaciona o ponto inicial a cada refresh para não favorecer sempre a primeira área.
+      for (let step = 0; step < count && remainingBudget > 0; step++) {
+        const [areaId, entry] = entries[(startIdx + step) % count];
+        if (stateStore?.getArea && !stateStore.getArea(areaId)) {
+          visibleAreas.delete(areaId);
+          continue;
+        }
+        if (!isAreaNearAnyPlayer(entry, playersByDim)) {
+          continue;
+        }
+        const spawned = renderVisibleArea(entry, policy, remainingBudget);
+        particlesSpawned += spawned;
+        remainingBudget -= spawned;
+        refreshed++;
       }
-      const spawned = renderVisibleArea(entry, policy);
-      particlesSpawned += spawned;
-      refreshed++;
+
+      if (count > 0) {
+        areaRotationOffset = (startIdx + 1) % count;
+      }
     }
 
     totalParticlesSpawned += particlesSpawned;

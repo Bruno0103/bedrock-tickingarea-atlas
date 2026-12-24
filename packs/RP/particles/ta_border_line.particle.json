@@ -27,7 +27,7 @@
         ],
         "facing_camera_mode": "direction_x",
         "direction": {
-          "mode": "custom_direction",
+          "mode": "custom",
           "custom_direction": [
             "variable.dx",
             "variable.dy",

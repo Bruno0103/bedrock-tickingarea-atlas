@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-24
+
+### Fixed
+- Corrigida a definição de cor branca em `visual/demarcation.js`: agora usa `MolangVariableMap.setColorRGB("variable.color", { red: 1, green: 1, blue: 1 })` em vez de `setFloat("variable.color.r/g/b", ...)`, eliminando os erros de Molang `unable to find member variable .r/.g/.b`.
+- Corrigido o fallback `minecraft:colored_flame_particle` para sempre receber um `MolangVariableMap` branco cacheado, evitando chamas escuras/pretas.
+- Corrigido `packs/RP/particles/ta_border_line.particle.json`: alterado `direction.mode` de `"custom_direction"` (inválido) para `"custom"`.
+- Corrigido `packs/RP/particles/ta_border_marker.particle.json`: substituído tinting dinâmico `variable.color.r/g/b` por cor constante `[1.0, 1.0, 1.0, 1.0]`.
+- Adicionado `"Blending"` ao material `ta_border_line_overlay` em `packs/RP/materials/particles.material`.
+- Erros espaciais transitórios (`LocationInUnloadedChunkError`, `LocationOutOfWorldBoundariesError`) agora apenas pulam a partícula sem acionar fallback nem desativar permanentemente as linhas primárias; outros erros só desativam o primário após 3 falhas consecutivas.
+
+### Performance
+- Adicionado cache de `MolangVariableMap` por segmento/entrada (reconstruído apenas se `lifetimeSec` mudar).
+- Elevado o intervalo mínimo de refresh de partículas para `20` ticks (1 segundo) com rotação round-robin entre áreas visíveis.
+- Adicionado orçamento global de `96` partículas por ciclo de `tick()` somando sessões e áreas visíveis.
+- Adicionado culling horizontal por distância (`160` blocos) para áreas visíveis com base nas posições dos jogadores na mesma dimensão.
+
 ## [1.1.0] - 2026-12-24
 
 ### Changed

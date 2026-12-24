@@ -1,6 +1,6 @@
 # Guia do Jogador e do Administrador — Bedrock TickingArea Atlas
 
-> **Versão:** `1.1.0` · **Plataforma:** Minecraft Bedrock `26.70` / BDS `1.26.70.3`
+> **Versão:** `1.1.1` · **Plataforma:** Minecraft Bedrock `26.70` / BDS `1.26.70.3`
 > **Perfil padrão:** Samsung Galaxy A03s (`6` áreas globais, `32` chunks globais, `~160 MB` RAM estimada)
 
 ---
